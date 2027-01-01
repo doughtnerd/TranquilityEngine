@@ -21,7 +21,7 @@ use kinds_host::{Scene, COLOUR, GEOMETRY};
 use many_lights_host::{view, Lit, LIGHTS};
 use render_abi::tables::{fog_flags, tier_flags};
 use render_abi::{GlobalIllumination, Light, View};
-use render_core::kernels::gi::layout::{gi_light, gi_params, gi_view};
+use render_core::kernels::gi::layout::{gi_light, gi_params, gi_view, GI_SCHEDULE_ENTERED};
 use render_core::Status;
 use render_device::ColorLoad;
 use render_null::{MadeKind, DEFAULT_CAPS};
@@ -292,28 +292,33 @@ fn a_view_that_leaves_and_one_that_comes_have_nothing_of_each_others() {
     assert_eq!(gi::told(&lit, &frame), [BEGUN, ON]);
 }
 
-/// The origin moves and the camera with it: the eye is where it was. No view begins, what was seen is read where it was,
-/// and the World's nearest probes keep what they hold, as do all of them where the move is a whole number of every grid.
+/// The origin moves by the renderer's step and the camera with it: the eye is where it was. No view begins, what was seen is
+/// read where it was, and every probe of the World keeps its slot and what it holds.
 #[test]
-fn a_shift_of_the_origin_loses_nothing_near_the_eye() {
-    // (the renderer's step, and the least that is a whole number of the widest clipmap's 32 probes)
-    for by in [1024.0f64, 8192.0] {
-        let mut lit = gi::lit(MEDIUM, &[WHOLE]);
+fn a_shift_of_the_origin_loses_nothing() {
+    const BY: f32 = 1024.0;
+    for tier in [LOW, MEDIUM, HIGH] {
+        let mut lit = gi::lit(tier, &[WHOLE]);
         let before = gi::warm(&mut lit);
-        lit.world.scene.host.settings.render_origin[0] += by;
+        lit.world.scene.host.settings.render_origin[0] += f64::from(BY);
         let frame = lit.frame_with(|lit| {
-            view(&mut lit.world.scene, View::view_matrix.index(), 0, eye_at(-by as f32));
-            view(&mut lit.world.scene, View::origin_shift.index(), 0, [by as f32, 0.0, 0.0, 0.0]);
+            view(&mut lit.world.scene, View::view_matrix.index(), 0, eye_at(-BY));
+            view(&mut lit.world.scene, View::origin_shift.index(), 0, [BY, 0.0, 0.0, 0.0]);
         });
-        assert_eq!(gi::told(&lit, &frame), [ON]);
-        let clip = |frame| f32::from_bits(gi::views(&lit, frame)[0][gi_view::PREVIOUS_CLIP as usize + 12]);
-        assert_eq!(clip(&frame) - clip(&before), by as f32);
+        if tier.gather_screen_steps > 0 {
+            assert_eq!(gi::told(&lit, &frame), [Told { screen_steps: u32::from(tier.gather_screen_steps), ..ON }]);
+            let clip = |frame| f32::from_bits(gi::views(&lit, frame)[0][gi_view::PREVIOUS_CLIP as usize + 12]);
+            assert_eq!(clip(&frame) - clip(&before), BY);
+        }
         let schedule = gi::buffer(&lit, &frame, "gi.schedule");
-        let of_a_clipmap = 32 * 16 * 32;
-        let entered: Vec<u32> = lit.written(&frame, schedule).iter().filter(|&&word| word >> 31 != 0).map(|word| word << 1 >> 1).collect();
-        assert!(entered.iter().all(|&slot| slot >= of_a_clipmap), "the nearest clipmap's came in");
-        assert_eq!(entered.is_empty(), by == 8192.0);
+        assert!(lit.written(&frame, schedule).iter().all(|&word| word & GI_SCHEDULE_ENTERED == 0), "a probe came in");
         assert_eq!(gi::volumes(&lit, &frame, 0), 4);
+        // each probe has the number it had, and stands as far from the eye
+        let words = |frame| gi::world(&lit, frame)[gi_params::PROBE_CLIPMAPS as usize..][..48].to_vec();
+        for (was, is) in words(&before).chunks(12).zip(words(&frame).chunks(12)) {
+            assert_eq!(was[4..], [&is[4..11], &was[11..]].concat());
+            assert!((f32::from_bits(was[0]) - BY - f32::from_bits(is[0])).abs() < 1e-3);
+        }
     }
 }
 

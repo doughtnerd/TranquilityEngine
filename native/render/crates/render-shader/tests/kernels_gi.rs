@@ -65,6 +65,8 @@ const SKIN: f32 = SPACING / 16.0;
 /// Probes a side, and the first one's grid coordinate.
 const GRID: [i32; 3] = [6, 5, 8];
 const FIRST: [i32; 3] = [-3, -2, -4];
+/// The render origin in probes from the World's: a probe's own number counts from there, and its slot is that number's.
+const SHIFT: [i32; 3] = [481, -7, 50];
 const PROBE_WORDS: usize = 116;
 /// The room: its inner faces, and its walls' thickness (tools/render-core-frame/fixtures/gi3d.mjs).
 const ROOM: [[f32; 3]; 2] = [[-3.0, 0.0, -5.0], [3.0, 3.5, 5.0]];
@@ -114,7 +116,7 @@ fn room(name: &str, blocked: bool) -> Evaluator {
         for y in 0..GRID[1] {
             for x in 0..GRID[0] {
                 let world = [x + FIRST[0], y + FIRST[1], z + FIRST[2]];
-                let slot = [0, 1, 2].map(|a| world[a].rem_euclid(GRID[a]));
+                let slot = [0, 1, 2].map(|a| (world[a] + SHIFT[a]).rem_euclid(GRID[a]));
                 let at = (slot[0] + GRID[0] * (slot[1] + GRID[1] * slot[2])) as usize * PROBE_WORDS;
                 let home = world.map(|w| (w as f32 + 0.5) * SPACING);
                 let (mut place, mut best) = (home, off_the_walls(home));
@@ -148,8 +150,8 @@ fn room(name: &str, blocked: bool) -> Evaluator {
     let mut params = vec![0u32; module.words_of("params").expect("the params")];
     // `GiProbeClipmap` 0: its origin, spacing, first probe, probes, grid and flags
     for a in 0..3 {
-        params[48 + a] = (FIRST[a] as f32 * SPACING).to_bits();
-        params[52 + a] = FIRST[a] as u32;
+        params[48 + a] = ((FIRST[a] as f32 + 0.5) * SPACING).to_bits();
+        params[52 + a] = (FIRST[a] + SHIFT[a]) as u32;
         params[56 + a] = GRID[a] as u32;
     }
     params[51] = SPACING.to_bits();
@@ -206,7 +208,7 @@ fn a_probe_in_a_wall_is_published_as_the_probes_round_it() {
     let published =
         |module: &mut Evaluator, b: [i32; 3]| floats(module, "giVolumeSh", &[0, b[0] as u32, b[1] as u32, b[2] as u32]);
     let at = |b: [i32; 3]| {
-        let slot = [0, 1, 2].map(|a| (b[a] + FIRST[a]).rem_euclid(GRID[a]));
+        let slot = [0, 1, 2].map(|a| (b[a] + FIRST[a] + SHIFT[a]).rem_euclid(GRID[a]));
         (slot[0] + GRID[0] * (slot[1] + GRID[1] * slot[2])) as usize * PROBE_WORDS
     };
     // each holds how far it stands along x

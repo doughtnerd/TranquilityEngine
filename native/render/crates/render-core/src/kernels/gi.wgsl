@@ -1125,7 +1125,8 @@ fn giProbeSlot(k: u32, w: vec3i) -> u32 {
   return k * params.probesPerClipmap + t.x + u32(g.x) * (t.y + u32(g.y) * t.z);
 }
 fn giProbePosition(k: u32, w: vec3i) -> vec3f {
-  return (vec3f(w) + vec3f(0.5)) * giProbeSpacing(k);
+  let c = params.probeClipmaps[k];
+  return c.origin + vec3f(w - c.originProbe) * c.spacing;
 }
 fn giWorldProbeAt(k: u32, w: vec3i, slot: u32) -> vec3f {
   let at = slot * GI_PROBE_WORDS + GI_PROBE_STATE + 0u;
@@ -1165,9 +1166,9 @@ fn giProbeIrradiance(p: vec3f, n: vec3f, at: vec3f, dir: vec3f, mark: bool) -> v
     if ((c.flags & GI_CLIPMAP_VALID) == 0u) {
       continue;
     }
-    let q = at / giProbeSpacing(k) - vec3f(0.5);
-    let base = vec3i(floor(q));
-    let rel = base - c.originProbe;
+    let q = (at - c.origin) / c.spacing;
+    let rel = vec3i(floor(q));
+    let base = c.originProbe + rel;
     if (any(rel < vec3i(0)) || any(rel >= vec3i(c.grid) - vec3i(1))) {
       continue;
     }
@@ -2196,9 +2197,9 @@ fn giWorldProbeRadiance(p: vec3f, dir: vec3f, n: vec3f) -> vec4f {
       continue;
     }
     let spacing = giProbeSpacing(k);
-    let q = p / spacing - vec3f(0.5);
-    let base = vec3i(floor(q));
-    let rel = base - c.originProbe;
+    let q = (p - c.origin) / spacing;
+    let rel = vec3i(floor(q));
+    let base = c.originProbe + rel;
     if (any(rel < vec3i(0)) || any(rel >= vec3i(c.grid) - vec3i(1))) {
       continue;
     }
@@ -3295,7 +3296,7 @@ fn giProbeClipmapAt(p: vec3f) -> u32 {
     if ((c.flags & GI_CLIPMAP_VALID) == 0u) {
       continue;
     }
-    let rel = vec3i(floor(p / giProbeSpacing(k))) - c.originProbe;
+    let rel = vec3i(floor((p - c.origin) / c.spacing + vec3f(0.5)));
     if (all(rel >= vec3i(0)) && all(rel < vec3i(c.grid))) {
       return k;
     }

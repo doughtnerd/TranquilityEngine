@@ -115,8 +115,10 @@ pub struct World {
     /// Each clipmap's voxel of the field in metres, and the way between two probes.
     voxels: [f64; CLIPMAPS],
     spacing: [f32; CLIPMAPS],
-    /// Each clipmap's first probe, in probes from the space's origin.
+    /// Each clipmap's first probe, in probes from the render origin, and that origin in them from the World's: a probe's own
+    /// number, and so its slot, is the two together, and stays where the render origin moves.
     origins: [[i32; 3]; CLIPMAPS],
+    shifts: [[i32; 3]; CLIPMAPS],
     /// The slots that came in and have yet to trace, oldest first, and whether a slot is among them.
     entered: Vec<u32>,
     waiting: Vec<bool>,
@@ -136,6 +138,7 @@ impl Default for World {
             voxels: [0.0; CLIPMAPS],
             spacing: [0.0; CLIPMAPS],
             origins: [[0; 3]; CLIPMAPS],
+            shifts: [[0; 3]; CLIPMAPS],
             entered: Vec::new(),
             waiting: Vec::new(),
             entered_count: 0,
@@ -162,7 +165,7 @@ impl World {
             self.spacing[k] = (f64::from(layout::PROBE_SPACING_VOXELS) * self.voxels[k]) as f32;
         }
         self.sizes = sizes;
-        self.origins = [[0; 3]; CLIPMAPS];
+        (self.origins, self.shifts) = ([[0; 3]; CLIPMAPS], [[0; 3]; CLIPMAPS]);
         (self.entered_count, self.cursor, self.placed, self.scheduled) = (0, 0, false, 0);
         self.grid = [f64::NAN; 3];
         self.params = [0; WORDS];
@@ -194,7 +197,7 @@ impl World {
         self.placed && self.entered_count == 0
     }
 
-    /// Clipmap `k`'s first probe round `eye`, in probes from the space's origin.
+    /// Clipmap `k`'s first probe round `eye`, in probes from the render origin.
     fn origin_about(&self, k: usize, eye: [f64; 3]) -> [i32; 3] {
         let spacing = f64::from(self.spacing[k]);
         core::array::from_fn(|a| libm::floor(eye[a] / spacing - f64::from(self.sizes.probe_grid[a]) / 2.0) as i32)
@@ -204,8 +207,8 @@ impl World {
         CLIPMAPS * self.sizes.probes() as usize
     }
 
-    /// The render origin moved by `by` metres: each clipmap goes with the space. Where the move is a whole number of its
-    /// grid along every axis its probes keep their slots and what they hold; elsewhere each comes in anew.
+    /// The render origin moved by `by` metres: each clipmap goes with the space, and its probes keep their slots and
+    /// what they hold. Where the move is no whole number of them, each comes in anew.
     pub fn rebase(&mut self, by: [f64; 3]) {
         if !self.placed || by == [0.0; 3] {
             return;
@@ -216,8 +219,9 @@ impl World {
             for a in 0..3 {
                 // (a move that is no whole number of probes leaves none of them where it was)
                 let cells = rebase_cells(by[a], spacing);
-                whole &= cells.is_some_and(|cells| cells % self.sizes.probe_grid[a] as i32 == 0);
+                whole &= cells.is_some();
                 self.origins[k][a] -= cells.unwrap_or(0);
+                self.shifts[k][a] += cells.unwrap_or(0);
             }
             if !whole {
                 let first = k as u32 * self.sizes.probes();
@@ -283,16 +287,16 @@ impl World {
             let mut moved = false;
             for a in 0..3 {
                 let (cells, origin) = (self.sizes.probe_grid[a], origins[a]);
-                let old = self.origins[k][a];
+                let (old, shift) = (self.origins[k][a], self.shifts[k][a]);
                 if self.placed && origin != old {
                     moved = true;
                     if !everything {
-                        self.enter_slab(k, a, old, origin);
+                        self.enter_slab(k, a, old + shift, origin + shift);
                     }
                 }
                 self.origins[k][a] = origin;
                 let out = &mut self.params[gi_params::PROBE_CLIPMAPS as usize + k * at::WORDS as usize..];
-                out[at::ORIGIN_PROBE as usize + a] = origin as u32;
+                out[at::ORIGIN_PROBE as usize + a] = (origin + shift) as u32;
                 out[at::ORIGIN as usize + a] = (((f64::from(origin) + 0.5) * spacing) as f32).to_bits();
                 out[at::GRID as usize + a] = cells;
             }
@@ -320,7 +324,7 @@ impl World {
         }
     }
 
-    /// The probes of clipmap `k` that came in along axis `a` as its first went from `from` to `to`.
+    /// The probes of clipmap `k` that came in along axis `a` as its first went from number `from` to `to`.
     fn enter_slab(&mut self, k: usize, a: usize, from: i32, to: i32) {
         let grid = self.sizes.probe_grid;
         let along = grid[a] as i32;

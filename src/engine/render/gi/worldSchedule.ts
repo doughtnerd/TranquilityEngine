@@ -43,7 +43,7 @@ export class WorldSchedule {
   /** Faces relit this frame in all clipmaps, and where each clipmap's start (`GI_PARAMS.FACE_FIRST`). */
   faceTotal = 0;
   readonly faceFirst = new Uint32Array(FIELD_CLIPMAPS);
-  /** Each clipmap's first probe (world probe coordinates) and spacing; whether any scrolled this frame. */
+  /** Each clipmap's first probe (probes from the render origin) and spacing; whether any scrolled this frame. */
   readonly probeOrigins = new Int32Array(FIELD_CLIPMAPS * 3);
   readonly probeSpacing = new Float32Array(FIELD_CLIPMAPS);
   /** Each clipmap's field voxel (metres), made once: a double computed each frame can box. */
@@ -52,6 +52,8 @@ export class WorldSchedule {
   /** Bumped when a probe clipmap moved (the probe volumes' boxes). */
   version = 0;
 
+  /** Each clipmap's render origin, in its probes from the World's: a probe's own number, and so its slot, is with it. */
+  private readonly originShift = new Int32Array(FIELD_CLIPMAPS * 3);
   private readonly entered: Uint32Array;
   private readonly slabTexel = new Int32Array(3);
   /** Whether a slot waits in `entered` (a slot entering along two axes at once is listed once). */
@@ -84,22 +86,18 @@ export class WorldSchedule {
   /**
    * The render origin moved by (`dx`, `dy`, `dz`) m (new − old, whole multiples of 1,024 m; ADR 0786 §3.2): the eye
    * is in the new render space from the next `plan`. Each probe clipmap's integer origin moves by the whole probes the
-   * rebase is, so it doesn't scroll. When that move is a whole number of its grid on each axis, every probe keeps its
-   * slot (toroidal) and its history; otherwise the probes sit in other slots now and the clipmap's every probe enters
-   * (traced again, history void). The voxel clipmaps follow the field's origins, which its schedule moves alike.
+   * rebase is, so it doesn't scroll, and its shift by as many the other way: every probe keeps its own number, its slot
+   * and its history. The voxel clipmaps follow the field's origins, which its schedule moves alike.
    */
   rebase(dx: number, dy: number, dz: number): void {
     if (!this.placed || (dx === 0 && dy === 0 && dz === 0)) return;
-    const grid = this.options.probeGrid;
     for (let k = 0; k < FIELD_CLIPMAPS; k++) {
       const spacing = PROBE_SPACING_VOXELS * this.fieldVoxels[k]!; // in doubles: `probeSpacing` is f32
-      let whole = true;
       for (let a = 0; a < 3; a++) {
         const cells = rebaseCells(a === 0 ? dx : a === 1 ? dy : dz, spacing);
-        if (cells % grid[a]! !== 0) whole = false;
         this.probeOrigins[k * 3 + a] -= cells;
+        this.originShift[k * 3 + a] += cells;
       }
-      if (!whole) this.enterClipmap(k);
     }
     this.rebased = true;
   }
@@ -152,13 +150,13 @@ export class WorldSchedule {
       let moved = false;
       for (let a = 0; a < 3; a++) {
         const origin = Math.floor(eye[a]! / spacing - grid[a]! / 2);
-        const old = this.probeOrigins[k * 3 + a]!;
+        const old = this.probeOrigins[k * 3 + a]!, shift = this.originShift[k * 3 + a]!;
         if (this.placed && origin !== old) {
           moved = true;
-          if (!everything) this.enterSlab(k, a, old, origin);
+          if (!everything) this.enterSlab(k, a, old + shift, origin + shift);
         }
         this.probeOrigins[k * 3 + a] = origin;
-        params.i32[at + PROBE_CLIPMAP.ORIGIN_PROBE + a] = origin;
+        params.i32[at + PROBE_CLIPMAP.ORIGIN_PROBE + a] = origin + shift;
         params.f32[at + PROBE_CLIPMAP.ORIGIN + a] = (origin + 0.5) * spacing;
         params.u32[at + PROBE_CLIPMAP.GRID + a] = grid[a]!;
       }
@@ -179,17 +177,7 @@ export class WorldSchedule {
     this.placed = true;
   }
 
-  /** Every probe of clipmap k entered (not already waiting). */
-  private enterClipmap(k: number): void {
-    const first = k * this.probesPerClipmap;
-    for (let s = first; s < first + this.probesPerClipmap; s++) {
-      if (this.waiting[s]) continue;
-      this.waiting[s] = 1;
-      this.entered[this.enteredCount++] = s | GI_SCHEDULE_ENTERED;
-    }
-  }
-
-  /** The probes of clipmap k that entered along axis a as its first probe moved from `from` to `to`. */
+  /** The probes of clipmap k that entered along axis a as its first probe moved from number `from` to `to`. */
   private enterSlab(k: number, a: number, from: number, to: number): void {
     const grid = this.options.probeGrid;
     const g = grid[a]!;

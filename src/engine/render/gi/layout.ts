@@ -75,7 +75,9 @@ export const VOXEL_CLIPMAP = { WORDS: 12, ORIGIN: 0, VOXEL: 3, ORIGIN_VOXEL: 4, 
  * A world-probe clipmap, uniform (§5).
  * - `ORIGIN` (vec3f), `SPACING` (f32): its first probe's world position and the distance between probes along x and z
  *   (y is half as tall: `SPACING / 2`, Godot's Y scale).
- * - `ORIGIN_PROBE` (vec3i), `PROBES` (u32): the first probe in whole probes (toroidal, as the field) and the count.
+ * - `ORIGIN_PROBE` (vec3i), `PROBES` (u32): the first probe's own number, in whole probes from the World's origin, and the
+ *   count. A probe's slot is its number's (toroidal), so it keeps its slot wherever the render origin moves, which
+ *   `ORIGIN` is counted from.
  * - `GRID` (vec3u), `FLAGS` (u32): probes per axis and `GI_CLIPMAP_FLAGS`.
  */
 export const PROBE_CLIPMAP = { WORDS: 12, ORIGIN: 0, SPACING: 3, ORIGIN_PROBE: 4, PROBES: 7, GRID: 8, FLAGS: 11 } as const;

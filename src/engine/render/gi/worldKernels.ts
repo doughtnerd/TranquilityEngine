@@ -385,8 +385,11 @@ fn giProbeSlot(k: u32, w: vec3i) -> u32 {
   return k * params.probesPerClipmap + t.x + u32(g.x) * (t.y + u32(g.y) * t.z);
 }
 
+// Where probe w of the clipmap stands. Its own number counts from the World's origin, the metres from the render origin
+// (PROBE_CLIPMAP.ORIGIN_PROBE), so the way from the clipmap's first probe is all there is of it.
 fn giProbePosition(k: u32, w: vec3i) -> vec3f {
-  return (vec3f(w) + vec3f(0.5)) * giProbeSpacing(k);
+  let c = params.probeClipmaps[k];
+  return c.origin + vec3f(w - c.originProbe) * c.spacing;
 }
 
 // A probe's position: its grid point plus its relocation offset (WORLD_PROBE.OFFSET).
@@ -440,9 +443,9 @@ fn giProbeIrradiance(p: vec3f, n: vec3f, at: vec3f, dir: vec3f, mark: bool) -> v
     if ((c.flags & GI_CLIPMAP_VALID) == 0u) {
       continue;
     }
-    let q = at / giProbeSpacing(k) - vec3f(0.5);
-    let base = vec3i(floor(q));
-    let rel = base - c.originProbe;
+    let q = (at - c.origin) / c.spacing;
+    let rel = vec3i(floor(q));
+    let base = c.originProbe + rel;
     if (any(rel < vec3i(0)) || any(rel >= vec3i(c.grid) - vec3i(1))) {
       continue;
     }
