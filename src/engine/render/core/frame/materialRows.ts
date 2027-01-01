@@ -726,8 +726,8 @@ class MaterialRows implements RowWriter, MaterialRuns {
     let kept = 0;
     for (let i = 0; i < list.length; i++) {
       const row = list[i]!;
-      if (this.byHandle.get(row.handle) === row && row.lit) this.writeRow(row);
-      if (this.byHandle.get(row.handle) === row && row.lit) list[kept++] = row;
+      if (row.lit) this.writeRow(row);
+      if (row.lit) list[kept++] = row;
       else row.listed = false;
     }
     list.length = kept;
@@ -821,6 +821,7 @@ class MaterialRows implements RowWriter, MaterialRuns {
     this.entries.clear();
     this.slotEntries = new WeakMap();
     this.withMaterial.length = 0;
+    this.lit.length = 0;
     this.dirty.length = this.dirtied = 0;
     this.orphans.length = 0;
     this.waiting = 0;
@@ -1539,6 +1540,8 @@ class MaterialRows implements RowWriter, MaterialRuns {
     this.releaseHeld(row);
     this.blocks.give(row.block);
     this.byHandle.delete(row.handle);
+    // (while the light stands still nothing else goes through the list)
+    if (row.listed) this.lit.splice(this.lit.indexOf(row), 1);
     if (row.waiting) this.waiting--;
     const entry = row.entry;
     if (entry === null) return;
