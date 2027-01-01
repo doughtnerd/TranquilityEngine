@@ -100,7 +100,8 @@ pub const ENTRIES: &str = "field.entries";
 /// The clipmaps' distances.
 pub const CLIPMAP: [&str; CLIPMAPS] = ["field.clipmap0", "field.clipmap1", "field.clipmap2", "field.clipmap3"];
 const MERGE_PARAMS: &str = "field.merge_params";
-const BRICKS: &str = "field.bricks";
+/// The bricks the frame merges, clipmap after clipmap.
+pub const BRICKS: &str = "field.bricks";
 const PAIRS: &str = "field.pairs";
 const STASH: &str = "field.stash";
 const HEIGHTMAPS: &str = "field.heightmaps";
@@ -206,6 +207,16 @@ pub struct Stats {
     pub voxels: u64,
 }
 
+/// The merge of a frame, as one is told of it that keeps something for each brick beside the field's distances
+/// ([`DistanceField::merge`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Merge {
+    /// The bricks it merges, the first of [`BRICKS`]; 0: none this frame.
+    pub bricks: u32,
+    /// Each clipmap's corner once it ran, in its voxels from the render origin.
+    pub corners: [[i32; 3]; CLIPMAPS],
+}
+
 /// The kind.
 #[derive(Debug, Default)]
 pub struct DistanceField {
@@ -229,6 +240,9 @@ pub struct DistanceField {
     sent: bool,
     /// The clipmaps as the last merge that ran left them.
     shown: [Clipmap; CLIPMAPS],
+    /// The merges that ran, whatever field they were of; and that every brick is to merge anew.
+    merges: u32,
+    anew: bool,
     /// Room of the bricks' and the pairs' buffers.
     room: [u32; 2],
 
@@ -300,6 +314,35 @@ impl DistanceField {
         let whole = |k: usize| self.shown[k] == self.schedule.clipmaps()[k] && !self.shown[k].is_empty();
         let quiet = !self.planned && self.schedule.stats().pending == 0 && self.instances.dirty().is_empty();
         self.rules.is_some() && quiet && (0..CLIPMAPS).all(whole)
+    }
+
+    /// What this frame's merge does, from the field's `setup` on; none where the frame has no field that merges.
+    pub fn merge(&self) -> Option<Merge> {
+        let placed = self.schedule.clipmaps().iter().all(|clipmap| clipmap.placed);
+        (self.rules.is_some() && placed && !self.heights.restoring()).then(|| Merge {
+            bricks: if self.planned { self.schedule.bricks().len() as u32 } else { 0 },
+            corners: self.schedule.clipmaps().map(|clipmap| clipmap.origin),
+        })
+    }
+
+    /// How many merges ran, and whether the frame's is among them: the field is then what [`Self::merge`] said, once
+    /// its passes are performed.
+    pub fn merged(&self) -> (u32, bool) {
+        (self.merges, self.rules.is_some() && !self.planned)
+    }
+
+    /// Merges every brick again from the next frame on, as on a cut: for one that keeps something for each brick and
+    /// saw none of them merge.
+    pub fn merge_anew(&mut self) {
+        self.anew = true;
+    }
+
+    /// The atlas' pages as a kernel reads them, one texture of nothing for each that is not made.
+    pub fn pages(&self) -> [GivenTexture; layout::MAX_ATLAS_PAGES as usize] {
+        self.pages.map(|page| {
+            let page = page.or(self.no_page);
+            page.map_or(GivenTexture::default(), |page| GivenTexture { view: page.view, generation: page.generation })
+        })
     }
 
     pub fn stats(&self) -> Stats {
@@ -570,12 +613,8 @@ impl DistanceField {
             linked += 1;
         };
         let mut textures = [GivenTexture::default(); heights::TEXTURE + 1];
-        for (n, texture) in textures[..heights::TEXTURE].iter_mut().enumerate() {
-            // (a page not made yet has nothing in it, and no entry names it)
-            if let Some(page) = self.pages[n].or(self.no_page) {
-                *texture = GivenTexture { view: page.view, generation: page.generation };
-            }
-        }
+        // (a page not made yet has nothing in it, and no entry names it)
+        textures[..heights::TEXTURE].copy_from_slice(&self.pages());
         if let Some(job) = self.heights.job() {
             textures[heights::TEXTURE] = job;
             repeats[heights::REPEAT].size = self.heights.record().0;
@@ -682,6 +721,7 @@ impl DistanceField {
         if self.run.ran() {
             self.heights.was_read();
             if merges {
+                self.merges = self.merges.wrapping_add(1);
                 self.planned = false;
                 self.shown = *self.schedule.clipmaps();
             }
@@ -862,6 +902,9 @@ impl Kind for DistanceField {
     const KEYS: Option<u8> = Some(KEYS);
     const PASS_NAME: u32 = pass_name::DISTANCE_FIELD;
 
+    fn distance_field(&mut self) -> Option<&mut DistanceField> {
+        Some(self)
+    }
     fn reserve(&mut self, capacities: &Capacities) -> bool {
         let rows = [capacities.field_instances, capacities.meshes];
         let more = (0..2).any(|i| rows[i] > self.rows[i]);
@@ -910,6 +953,10 @@ impl Kind for DistanceField {
             self.heights.clear();
             self.schedule.forget();
             (self.planned, self.shown) = (false, Default::default());
+        }
+        if core::mem::take(&mut self.anew) {
+            self.schedule.forget();
+            self.planned = false;
         }
         // The frame before ends here, not with its plan: its kernels read which instances moved. While they have yet to
         // run none settles.

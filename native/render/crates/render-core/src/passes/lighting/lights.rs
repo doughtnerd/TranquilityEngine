@@ -137,6 +137,83 @@ pub(in crate::passes) struct Local {
     pub(in crate::passes) cookie: Option<[u16; 4]>,
 }
 
+/// A light as the World is lit by it, whoever looks ([`Lights::each_world_light`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(in crate::passes) struct WorldLight {
+    /// `light_kind`: a sun, a point, a spot or an area light.
+    pub(in crate::passes) kind: u8,
+    /// An area light's `area_shape`, width and height.
+    pub(in crate::passes) shape: u8,
+    pub(in crate::passes) size: [f32; 2],
+    /// Of none that is a sun.
+    pub(in crate::passes) position: [f32; 3],
+    /// Metres; 0: without end.
+    pub(in crate::passes) range: f32,
+    /// The way it shines, of length 1.
+    pub(in crate::passes) direction: [f32; 3],
+    /// Its linear colour times its intensity.
+    pub(in crate::passes) radiance: [f32; 3],
+    /// A spot's [`cone`].
+    pub(in crate::passes) cone: [f32; 2],
+    /// It casts a shadow, on a tier that has any.
+    pub(in crate::passes) casts: bool,
+    /// Its cookie's record ([`cookies::record`]), once its picture is drawn.
+    pub(in crate::passes) cookie: Option<[[f32; 4]; 4]>,
+}
+
+/// The directional lights a view is lit by: the main one, then the brightest others.
+#[derive(Debug, Default)]
+struct Suns {
+    /// (row, brightness) of the brightest flagged `MAIN`, and of the brightest.
+    flagged: Option<(usize, f32)>,
+    brightest: Option<(usize, f32)>,
+    /// The brightest that are not black, falling, and how many there are.
+    held: [(usize, f32); SUNS],
+    shining: usize,
+}
+
+impl Suns {
+    /// The directional light at row `light` is on.
+    fn add(&mut self, table: &Columns<'_>, light: usize) {
+        let colour = table.colours[light];
+        // the row's colour is linear: its luminance times the intensity (`frame/lightRows.ts`' importance)
+        let bright =
+            table.intensities[light].max(0.0) * (0.2126 * colour[0] + 0.7152 * colour[1] + 0.0722 * colour[2]);
+        if self.brightest.is_none_or(|(_, b)| bright > b) {
+            self.brightest = Some((light, bright));
+        }
+        if table.flags[light] & light_flags::MAIN != 0 && self.flagged.is_none_or(|(_, b)| bright > b) {
+            self.flagged = Some((light, bright));
+        }
+        if bright > 0.0 {
+            let held = self.shining.min(SUNS);
+            self.shining += 1;
+            let at = self.held[..held].iter().position(|&(_, b)| bright > b).unwrap_or(held);
+            if at < SUNS {
+                self.held[at..].rotate_right(1);
+                self.held[at] = (light, bright);
+            }
+        }
+    }
+
+    fn main(&self) -> Option<(usize, f32)> {
+        self.flagged.or(self.brightest)
+    }
+
+    /// The rows, the main light first; as many as a view is lit by.
+    fn order(&self) -> impl Iterator<Item = usize> + '_ {
+        let main = self.main().map(|(light, _)| light);
+        let others = self.held[..self.shining.min(SUNS)].iter().map(|&(light, _)| light);
+        main.into_iter().chain(others.filter(move |&light| Some(light) != main)).take(SUNS)
+    }
+
+    /// There are more than a view is lit by. (A main light that is flagged may be a black one, which is not among those
+    /// that shine.)
+    fn left_out(&self) -> bool {
+        self.main().is_some_and(|(_, bright)| self.shining + usize::from(bright <= 0.0) > SUNS)
+    }
+}
+
 impl<'a> Columns<'a> {
     /// The columns of `lights`, the frame's light table, and how many rows of them it holds.
     fn of(lights: &'a Light, frame: &FrameContext) -> (Columns<'a>, usize) {
@@ -234,14 +311,18 @@ impl<'a> Columns<'a> {
         let Some(place) = self.picture(light, atlas) else {
             return 0;
         };
-        let lens = Lens {
+        out.push(place, &self.lens(light, direction), frame.settings.render_origin)
+    }
+
+    /// How the light at row `light`, which shines along `direction`, projects its cookie.
+    fn lens(&self, light: usize, direction: [f32; 3]) -> Lens {
+        Lens {
             kind: self.kinds[light],
             direction,
             tangent: self.tangent(light, direction),
             tiling: self.tilings[light],
             cone: self.angles[light][0],
-        };
-        out.push(place, &lens, frame.settings.render_origin)
+        }
     }
 
     /// The node's +X of the light at row `light`, square to `direction` and of length 1.
@@ -292,6 +373,12 @@ impl<'a> Columns<'a> {
                 if kind == light_kind::SPOT { atlas.profile(self.profiles[light]) } else { 0 },
             ),
         }
+    }
+
+    /// The way the directional light at row `light` shines, of length 1.
+    fn sun_direction(&self, light: usize) -> [f32; 3] {
+        let [x, y, z, _] = self.directions[light];
+        unit([x, y, z]).unwrap_or([0.0, -1.0, 0.0])
     }
 
     /// The way the point, spot or area light at row `light` shines, of length 1.
@@ -369,11 +456,7 @@ impl Lights {
         }
         let locals = self.count();
         let (mut any, mut specular) = (false, false);
-        // the main light: (row, brightness) of the brightest flagged `MAIN`, and of the brightest
-        let (mut flagged, mut brightest): (Option<(usize, f32)>, Option<(usize, f32)>) = (None, None);
-        // the brightest that are not black, falling, and how many there are
-        let mut suns = [(0usize, 0.0f32); SUNS];
-        let mut shining = 0;
+        let mut suns = Suns::default();
         let mut ambient = [0.0f32; 3];
         for light in 1..rows {
             let bits = table.flags[light];
@@ -402,26 +485,7 @@ impl Lights {
             any = true;
             let radiance = table.radiance(light);
             match kind {
-                light_kind::DIRECTIONAL => {
-                    // the row's colour is linear: its luminance times the intensity (`frame/lightRows.ts`' importance)
-                    let bright = table.intensities[light].max(0.0)
-                        * (0.2126 * colour[0] + 0.7152 * colour[1] + 0.0722 * colour[2]);
-                    if brightest.is_none_or(|(_, b)| bright > b) {
-                        brightest = Some((light, bright));
-                    }
-                    if bits & light_flags::MAIN != 0 && flagged.is_none_or(|(_, b)| bright > b) {
-                        flagged = Some((light, bright));
-                    }
-                    if bright > 0.0 {
-                        let held = shining.min(SUNS);
-                        shining += 1;
-                        let at = suns[..held].iter().position(|&(_, b)| bright > b).unwrap_or(held);
-                        if at < SUNS {
-                            suns[at..].rotate_right(1);
-                            suns[at] = (light, bright);
-                        }
-                    }
-                }
+                light_kind::DIRECTIONAL => suns.add(&table, light),
                 light_kind::AMBIENT if table.masks[light] == u32::MAX => {
                     for (sum, c) in ambient.iter_mut().zip(radiance) {
                         *sum += c;
@@ -455,16 +519,12 @@ impl Lights {
             row.counts[0] |= flag::SPECULAR;
         }
         row.ambient_radiance = [ambient[0], ambient[1], ambient[2], 0.0];
-        let Some((main, bright)) = flagged.or(brightest) else {
-            return;
-        };
-        let others = suns[..shining.min(SUNS)].iter().map(|&(light, _)| light).filter(|&light| light != main);
-        for (out, light) in row.suns.iter_mut().zip(core::iter::once(main).chain(others)) {
+        for (out, light) in row.suns.iter_mut().zip(suns.order()) {
             let [dx, dy, dz, _] = table.directions[light];
             let [r, g, b] = table.radiance(light);
             // as the row has it: the shader reads its length as Babylon does
             let [x, y, z] = if unit([dx, dy, dz]).is_some() { [dx, dy, dz] } else { [0.0, -1.0, 0.0] };
-            let ahead = unit([x, y, z]).unwrap_or([0.0, -1.0, 0.0]);
+            let ahead = table.sun_direction(light);
             let cookie = table.cookie(light, ahead, &mut self.cookies, &self.atlas, frame);
             *out = Sun {
                 direction: [x, y, z, Sun::RADIUS],
@@ -478,8 +538,7 @@ impl Lights {
             };
             row.counts[1] += 1;
         }
-        // (a main light that is flagged may be a black one, which is not among those that shine)
-        self.left_out = shining + usize::from(bright <= 0.0) > SUNS;
+        self.left_out = suns.left_out();
     }
 
     /// Gives `each` the frame's local lights, in the order of their records.
@@ -490,6 +549,60 @@ impl Lights {
         // SAFETY: as the columns'.
         for &light in unsafe { frame.lights.records.get() } {
             each(&table.local(light as usize, shadowed, &self.atlas));
+        }
+    }
+
+    /// Gives `each` the lights the World is lit by, whatever view sees them: the suns as a view has them, the main one
+    /// first (Babylon's default rig's where no light is on), then the local lights in the order of their records.
+    pub(super) fn each_world_light(&self, frame: &FrameContext, mut each: impl FnMut(&WorldLight)) {
+        let lights = frame.scene.lights();
+        let (table, rows) = Columns::of(&lights, frame);
+        let shadowed = has_shadows(frame);
+        let (mut any, mut suns) = (false, Suns::default());
+        for light in 1..rows {
+            if table.flags[light] & light_flags::ENABLED == 0 || table.flags[light] & light_flags::LIVE == 0 {
+                continue;
+            }
+            any = true;
+            if table.kinds[light] == light_kind::DIRECTIONAL && table.masks[light] != 0 {
+                suns.add(&table, light);
+            }
+        }
+        if !any {
+            let direction = default_sun_direction();
+            each(&WorldLight { kind: light_kind::DIRECTIONAL, direction, radiance: [DEFAULT_SUN; 3], ..WorldLight::default() });
+            return;
+        }
+        let cookie = |light: usize, direction: [f32; 3]| {
+            let place = table.picture(light, &self.atlas)?;
+            Some(cookies::record(place, &table.lens(light, direction), frame.settings.render_origin))
+        };
+        for light in suns.order() {
+            let direction = table.sun_direction(light);
+            each(&WorldLight {
+                kind: light_kind::DIRECTIONAL,
+                direction,
+                radiance: table.radiance(light),
+                casts: shadowed && table.flags[light] & light_flags::CASTS_SHADOWS != 0,
+                cookie: cookie(light, direction),
+                ..WorldLight::default()
+            });
+        }
+        // SAFETY: as the columns'.
+        for &light in unsafe { frame.lights.records.get() } {
+            let of = table.local(light as usize, shadowed, &self.atlas);
+            each(&WorldLight {
+                kind: of.kind,
+                shape: of.shape,
+                size: of.size,
+                position: of.position,
+                range: of.range,
+                direction: of.direction,
+                radiance: of.radiance,
+                cone: of.cone,
+                casts: of.casts,
+                cookie: cookie(light as usize, of.direction),
+            });
         }
     }
 

@@ -685,3 +685,30 @@ fn a_ray_finds_the_sky_turned_as_the_surfaces_do() {
         }
     }
 }
+
+/// A light with a size lights the World as a disc as large does: what stands close to a panel is lit as by the panel, not
+/// as by a point that holds all its light.
+#[test]
+fn a_light_with_a_size_is_no_brighter_close_by_than_its_disc() {
+    let mut kernel = module("VOXEL_LIGHT");
+    let (radiance, radius) = (3.0f32, 0.8f32);
+    let mut lit = |distance: f32, source: f32| {
+        // `gi_light`: 1 m over the place, shining down; a cosine's light as its cone has it, and no cookie
+        let mut row = [0u32; 36];
+        let strength = radiance * core::f32::consts::PI * radius * radius;
+        for (at, value) in [(1, distance), (5, -1.0), (8, strength), (9, strength), (10, strength), (12, 0.75), (14, source)] {
+            row[at] = value.to_bits();
+        }
+        row[7] = 1;
+        let mut words: Vec<u32> = row.to_vec();
+        words.extend(bits(&[0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.25]));
+        floats(&mut kernel, "giLightAt", &words)[0]
+    };
+    for distance in [0.1f32, 0.5, 1.0, 4.0, 40.0] {
+        let disc = core::f32::consts::PI * radiance * radius * radius / (distance * distance + radius * radius);
+        let found = lit(distance, radius * radius);
+        assert!((found / disc - 1.0).abs() < 1e-3, "{distance} m: {found}, a disc {disc}");
+    }
+    // (a light with none is the point it was)
+    assert!((lit(0.5, 0.0) / (radiance * core::f32::consts::PI * radius * radius * 4.0) - 1.0).abs() < 1e-3);
+}

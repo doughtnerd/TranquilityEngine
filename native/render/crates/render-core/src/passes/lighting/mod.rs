@@ -40,7 +40,7 @@ pub(super) use room::{wanted as passes_to_come, POOL_TEXTURES as KERNEL_TEXTURES
 pub use captures::Records;
 pub use clouds::CloudShadow;
 pub use environment::Sky;
-pub(in crate::passes) use lights::Local;
+pub(in crate::passes) use lights::{Local, WorldLight};
 pub(in crate::passes) use sent::Sent;
 pub(in crate::passes) use screen::{also_light, light_pass};
 pub use screen::{BitsLayer, LightLayer, ScreenLayers};
@@ -343,7 +343,7 @@ pub(super) fn reserve(state: &mut LightingState, capacities: &Capacities) -> Sta
 }
 
 /// Declares the pass that draws the cookies' and the profiles' pictures: before anything that asks where one is
-/// ([`setup`], [`each_local`]).
+/// ([`setup`], [`each_local`], [`each_world_light`]).
 pub(super) fn setup_atlas(state: &mut LightingState, graph: &mut GraphState, frame: &FrameContext) {
     state.lights.atlas.setup(graph, frame);
 }
@@ -351,6 +351,11 @@ pub(super) fn setup_atlas(state: &mut LightingState, graph: &mut GraphState, fra
 /// Gives `each` the frame's local lights, in the order of their records.
 pub(super) fn each_local(state: &LightingState, frame: &FrameContext, each: impl FnMut(&Local)) {
     state.lights.each_local(frame, each);
+}
+
+/// Gives `each` the lights the World is lit by, whatever view sees them: the suns, the main one first, then the local lights.
+pub(super) fn each_world_light(state: &LightingState, frame: &FrameContext, each: impl FnMut(&WorldLight)) {
+    state.lights.each_world_light(frame, each);
 }
 
 /// What the frame's shadow passes give the lights, filled in their own `setup`s, so this frame's.

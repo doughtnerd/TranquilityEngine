@@ -999,6 +999,12 @@ pub trait Kind {
         None
     }
 
+    /// The World's distance field, when this kind keeps it: what lights the World through it
+    /// (`passes::global_illumination`) follows its merge. `None` (the default): it does not.
+    fn distance_field(&mut self) -> Option<&mut DistanceField> {
+        None
+    }
+
     /// Takes `count` refusals, the last of them `what` in words that name what was refused and why (a material
     /// row's own binding that is not there, a registration). True when this kind keeps them ([`Registry`]: the
     /// host reads the count and the last one's words); false (the default): it does not.
@@ -1138,6 +1144,10 @@ pub trait Kinds {
     /// The host's buffers given for this frame ([`Kind::host_buffers`]): the first kind's that holds them, else
     /// none.
     fn host_buffers(&self) -> &[HostBuffer];
+    /// The World's distance field: the first kind's that keeps it ([`Kind::distance_field`]), else none.
+    fn distance_field(&mut self) -> Option<&mut DistanceField> {
+        None
+    }
     /// Hands `count` refusals to the first kind that keeps them ([`Kind::refuse`]); a table with none drops them.
     fn refuse(&mut self, count: u32, what: core::fmt::Arguments<'_>);
     /// That kind's stream layout.
@@ -1345,6 +1355,9 @@ impl<K: Kind, Rest: Kinds> Kinds for And<K, Rest> {
             Some(buffers) => buffers,
             None => self.1.host_buffers(),
         }
+    }
+    fn distance_field(&mut self) -> Option<&mut DistanceField> {
+        self.0.distance_field().or_else(|| self.1.distance_field())
     }
     fn refuse(&mut self, count: u32, what: core::fmt::Arguments<'_>) {
         if !self.0.refuse(count, what) {

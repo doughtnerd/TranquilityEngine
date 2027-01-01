@@ -18,9 +18,11 @@ import { COOKIE_ROW_FLOATS } from "../lights/cookieRows";
  * - `DIRECTION` (vec3f): a spot's axis, the way it shines (unit). `KIND` (u32): `GI_LIGHT_KIND`.
  * - `COLOR` (vec3f): linear colour times intensity, in the frame's light units. `COS_OUTER`, `COS_INNER` (f32): a spot's
  *   cone. `FLAGS` (u32): `GI_LIGHT_FLAGS`.
+ * - `SOURCE` (f32): the squared radius in metres of a disc as large as the light, whose light then grows no further than
+ *   the disc's does near it; 0: a point. (Babylon's feed writes none: every light is a point to it.)
  * - `COOKIE` (five vec4f): the light's cookie row (`writeCookieRow`), its kind (`r1.w`) 0 without a cookie.
  */
-export const GI_LIGHT = { WORDS: 36, POSITION: 0, RANGE: 3, DIRECTION: 4, KIND: 7, COLOR: 8, COS_OUTER: 11, COS_INNER: 12, FLAGS: 13, PAD0: 14, PAD1: 15, COOKIE: 16 } as const;
+export const GI_LIGHT = { WORDS: 36, POSITION: 0, RANGE: 3, DIRECTION: 4, KIND: 7, COLOR: 8, COS_OUTER: 11, COS_INNER: 12, FLAGS: 13, SOURCE: 14, PAD0: 15, COOKIE: 16 } as const;
 export const GI_LIGHT_KIND = { POINT: 0, SPOT: 1 } as const;
 export const GI_LIGHT_FLAGS = {
   /** Its light is blocked by the field (a shadow ray a sample). */
@@ -39,8 +41,8 @@ export const GI_LIGHT_RECORD: GpuRecord = {
     { name: "cosOuter", word: GI_LIGHT.COS_OUTER, type: "f32" },
     { name: "cosInner", word: GI_LIGHT.COS_INNER, type: "f32" },
     { name: "flags", word: GI_LIGHT.FLAGS, type: "u32" },
+    { name: "source", word: GI_LIGHT.SOURCE, type: "f32" },
     { name: "pad0", word: GI_LIGHT.PAD0, type: "u32" },
-    { name: "pad1", word: GI_LIGHT.PAD1, type: "u32" },
     { name: "cookie", word: GI_LIGHT.COOKIE, type: "array<vec4f, 5>" },
   ],
 };
@@ -99,6 +101,7 @@ export class GiLightTable {
     this.put(o + GI_LIGHT.COS_OUTER, cosOuter);
     this.put(o + GI_LIGHT.COS_INNER, cosInner);
     this.putU(o + GI_LIGHT.FLAGS, shadows ? GI_LIGHT_FLAGS.SHADOWS : 0);
+    this.put(o + GI_LIGHT.SOURCE, 0);
     this.put(o + GI_LIGHT.COOKIE + 7, 0); // no cookie until `cookie` gives one (its kind, r1.w)
     return true;
   }

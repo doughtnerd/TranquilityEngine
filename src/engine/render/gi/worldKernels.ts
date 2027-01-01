@@ -654,7 +654,8 @@ fn giCookieAt(c: array<vec4f, 5>, p: vec3f, voxel: f32) -> vec3f {
   return mycoCookieValue(textureSampleLevel(cookieAtlas, cookieSampler, l.xy, l.z)) * l.w;
 }
 
-// Light l's irradiance at p on normal n, unshadowed, through its cookie (read for a voxel voxel metres wide).
+// Light l's irradiance at p on normal n, unshadowed, through its cookie (read for a voxel voxel metres wide). One with a
+// size is a disc as large, seen from its axis: 1 / (d^2 + r^2) in the place of 1 / d^2.
 fn giLightAt(l: GiLight, p: vec3f, n: vec3f, voxel: f32) -> vec3f {
   let toLight = l.position - p;
   let d = length(toLight);
@@ -667,7 +668,8 @@ fn giLightAt(l: GiLight, p: vec3f, n: vec3f, voxel: f32) -> vec3f {
   if (ndl <= 0.0 || cone <= 0.0) {
     return vec3f(0.0);
   }
-  return l.color * giCookieAt(l.cookie, p, voxel) * (giLightFalloff(d, l.range) * cone * ndl);
+  let near = select(1.0, d * d / (d * d + l.source), l.source > 0.0);
+  return l.color * giCookieAt(l.cookie, p, voxel) * (giLightFalloff(d, l.range) * near * cone * ndl);
 }
 
 @compute @workgroup_size(${GI_WORKGROUP})

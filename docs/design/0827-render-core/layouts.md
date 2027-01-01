@@ -2033,6 +2033,7 @@ Each set's bits, by bit number; `Value` is the mask (`1 << bit`). A set's width 
 | `PASS_NAME_CLOUDS` | 98 | 15 |
 | `PASS_NAME_DISTANCE_FIELD` | 99 | 15 |
 | `PASS_NAME_MANY_LIGHTS` | 100 | 15 |
+| `PASS_NAME_GLOBAL_ILLUMINATION` | 101 | 15 |
 | `SHADING_MODEL_DEFAULT` | 0 | 11 |
 | `SHADING_MODEL_UNLIT` | 1 | 11 |
 | `SHADING_MODEL_HAIR` | 2 | 11 |

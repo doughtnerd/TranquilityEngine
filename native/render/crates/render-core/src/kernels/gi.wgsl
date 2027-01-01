@@ -705,8 +705,8 @@ struct GiLight {
   cosOuter: f32,
   cosInner: f32,
   flags: u32,
+  source: f32,
   pad0: u32,
-  pad1: u32,
   cookie: array<vec4f, 5>,
 }
 const GI_LIGHT_WORDS: u32 = 36u;
@@ -718,8 +718,8 @@ const GI_LIGHT_COLOR: u32 = 8u;
 const GI_LIGHT_COS_OUTER: u32 = 11u;
 const GI_LIGHT_COS_INNER: u32 = 12u;
 const GI_LIGHT_FLAGS: u32 = 13u;
-const GI_LIGHT_PAD0: u32 = 14u;
-const GI_LIGHT_PAD1: u32 = 15u;
+const GI_LIGHT_SOURCE: u32 = 14u;
+const GI_LIGHT_PAD0: u32 = 15u;
 const GI_LIGHT_COOKIE: u32 = 16u;
 const GI_LIGHT_KIND_SPOT: u32 = 1u;
 const GI_LIGHT_FLAG_SHADOWS: u32 = 1u;
@@ -1364,7 +1364,8 @@ fn giLightAt(l: GiLight, p: vec3f, n: vec3f, voxel: f32) -> vec3f {
   if (ndl <= 0.0 || cone <= 0.0) {
     return vec3f(0.0);
   }
-  return l.color * giCookieAt(l.cookie, p, voxel) * (giLightFalloff(d, l.range) * cone * ndl);
+  let near = select(1.0, d * d / (d * d + l.source), l.source > 0.0);
+  return l.color * giCookieAt(l.cookie, p, voxel) * (giLightFalloff(d, l.range) * near * cone * ndl);
 }
 @compute @workgroup_size(64)
 fn voxelLight(@builtin(global_invocation_id) gid: vec3u) {
