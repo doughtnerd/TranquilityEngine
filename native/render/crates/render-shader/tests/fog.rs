@@ -669,11 +669,11 @@ fn the_lamps_of_the_many_lights_table_reach_the_fog_through_their_volume_alone()
     let size = [x * ACROSS, y * z.div_ceil(ACROSS)];
     let (mut kernel, _) = scatterer(ACROSS);
     kernel.texture_sizes(move |group, binding| {
-        assert_eq!((group, binding), (1, 1));
+        assert_eq!((group, binding), (1, 4));
         size.map(|side| side as u32)
     });
     kernel.textures(move |read| {
-        assert_eq!((read.group, read.binding), (1, 1));
+        assert_eq!((read.group, read.binding), (1, 4));
         let at: [f64; 2] = core::array::from_fn(|a| f64::from(f32::from_bits(read.at[a])) * size[a] as f64);
         let square = [at[0] / x as f64, at[1] / y as f64].map(f64::floor);
         // (as a sampler answers a picture whose texels hold their own middles)
