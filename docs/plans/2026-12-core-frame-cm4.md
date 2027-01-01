@@ -790,3 +790,87 @@ buffers and histories: `2026-12-core-frame-cm4-kernels.md`, "Many lights".
 four views, steady and moving; zero allocation; every text through naga and handed over for the Tint pass. The fixture is
 `gi3d` with its Environment at intensity 1, and a room of 64 lights (make `manylights3d` for the harness: a wall lit by many small
 lights, a ball with a clear coat, a glass sheet, fog); the counters it must print on the laptop.
+
+## Global illumination, and what the pages and terrain still lack
+
+Base for all three: the commit titled **"CM4: the briefs of global illumination, the pages' grass and the last names"** or a
+descendant; "What holds for every task" stands. They run side by side. Two things every task has met since the last briefs:
+- **A kernel's text may not be there yet** (KT): in a browser `Kernel.text` and `Program.text` are markers until their file is
+  loaded. A chain through `PassSpec` waits by itself. Anything that composes its own WGSL reads through `kernels::texts::read`
+  and holds its passes back until `texts::there` (register, K121). `cargo test -p render-core --features kernel-texts-beside
+  --test kernel_texts_beside` builds the core so: add a case for every composed text you add.
+- **The colour pass's digests** (`render-shader/tests/{kind_hooks,plain_mesh_pinned}.rs`) are retaken by the coordinator at the merge; say
+  which of yours changed and why.
+
+### D8c3 — global illumination and its reflections (Opus; 5 days, est.). Branch `cm4/d8c3-global-illumination`
+
+Yours: a new folder `passes/global_illumination/`, `screen_irradiance` and `screen_radiance` in `shaders/lighting/screen.wgsl`, the host's
+`frame/globalIlluminationRows.ts` with its test, the entry left in `lighting/room.rs`' `TO_COME`, the fog's ambient light where
+Babylon takes GI's (`passes/froxels`, one chunk), the scan's tests, `samples/rendertests` and `tools/render-core-frame` for `gi3d`.
+**Not yours:** `passes/many_lights/`, `passes/virtual_shadows/`, `passes/kinds/terrain*`. Today's code: `gi/` (`index.ts`' head is its
+README), `babylon/{giWorldTask,giTask,giMaterialFeed,giMaterial}.ts`. Model for the shape: `passes/many_lights/`, D8c2's.
+1. **The world:** probe clipmaps, their rotation, rays through D8c1's field (`trace.rs`), voxel light, the lights that reach them.
+   `worldSchedule.ts` and what of `viewPass.ts` and `create.ts` is a schedule goes to Rust, held by vectors. Inputs are the core's own:
+   light rows (`TIER_FLAGS.GLOBAL_ILLUMINATION` in the host's `prepare`, or `baked` lights stay out), the environment's
+   harmonics and cube, the field's instances with their mean colour and emission (textures' means: `gi/textureMeans.ts`).
+2. **The views:** screen probes, gather, its history, the reflections' rays, resolve and denoise, the colour history of the frame
+   before, for up to four views; each view at its own tier level (`giRules.ts`). Histories follow a view, not a slot: a view that
+   leaves, a resize, a cut, an origin shift and a device loss each have a test.
+3. **What reads it:** `screen_irradiance` takes the place of the ambient's diffuse light and `screen_radiance` of the environment's and the
+   probes' mirror light, as the function's `otherwise` says, by opaque surfaces, clusters, crowds and terrain alike; blended
+   surfaces, faces, mirrors and views without the pass keep `otherwise`. Nothing is lit twice: lightmapped surfaces, probe
+   volumes, planar mirrors, ambient occlusion (which of them still darkens GI, as Unreal does) each have a test by name.
+   The group stands near 16 textures a stage: say what you use, and use `screen_light`'s layers where they fit.
+4. **Gates the owner set.** They look at the ball in `gi3d` and its surroundings before this counts as done:
+   **K105** (dark patches where a near edge has a far surface behind it), **K114** (flicker with the camera still) and **K106** (GI that does
+   not come back after a setting changes: the module made again over a field that has run must ask it for every brick,
+   `remergeField`). The fixes are in the shared kernels; read the three rows and keep what each asks of the schedule:
+   `gi.state` is a texture a view kept one frame (bindings 229 to 231), a probe's state is 10 words (`probeMapWords`), the alphas
+   of the gather's and the resolve's textures carry what `gatherHistory.ts` says.
+5. **K90:** the Environment's intensity scales the environment alone. GI is never multiplied by it. `gi3d` gets one above 0 so that
+   both renderers can be held against each other.
+6. **Units:** pre-exposed or not, a test of one surface's value through the whole chain, and of a light's.
+7. Off by tier, or on a device with fewer storage buffers a stage than the kernels ask for (R171): everything as without it, said
+   by name once. A World whose tier has it off pays nothing; the field's merge runs when GI or many lights reads it.
+8. **Denoisers:** K107's clamp (`manyLights/`) and K114's (`gi/gatherHistory.ts`) are one form in two folders. If they can be one file of a
+   neutral `render/denoise/` with the generated text unchanged, do it as your last commit; else say why not.
+Out of the scan with the coordinator's switch: `globalIllumination`, `tracedReflections`.
+**Oracles:** the vectors; the null device's log for one and four views, steady and moving; zero allocation and no upload in a still
+frame; which surface takes what, for every kind in a mixed World; the kernels in the test evaluator where it runs them; all texts
+through naga and handed over for the Tint pass. For the laptop: `gi3d` on the tiers `GIGather` and `EveryLight`, `flicker.mjs` with and
+without `--frame babylon`, the views `gi-still`, `gi-still-high`, `gi-turn` on the core; say what each must show.
+
+### VP — grass in the shadow pages, and many lights' rays through them (Opus; 4 days, est.). Branch `cm4/vp-grass-and-rays`
+
+Yours: `passes/virtual_shadows/`, `passes/many_lights/`, `passes/kinds/terrain_details*`, `shaders/kinds/` for those casters, `shaders/fog/scatter.wgsl` where it
+asks for a shadow. **Not yours:** `passes/global_illumination/`, `passes/distance_field/`, `shaders/lighting/screen.wgsl` beyond `many_lights`.
+1. **K119: grass cards and scattered meshes cast into the pages,** first, in a commit of its own. Their instances are written on the GPU:
+   their shadow cull makes pairs (instance, page) itself, as crowds and clusters do (`virtual_shadows/{raster,clusters}.rs` show both).
+   Unreal's rules: what sways is a mover, drawn each frame over the kept pages; beyond the distance where its sway shows no
+   more, it stays still and its pages are kept (`r.Shadow.Virtual.Cache.…` WPO distance); look up what Unreal does for
+   grass and follow it, and say what it costs in pages and pairs on a field of 100,000 blades. The tier's own cut for grass
+   shadows holds in both kinds of map. The core's error about it goes.
+2. **K120: many lights trace through the pages.** `many_lights/table.rs` `virtual_map` answers a light's map rows when D8b3b serves it; the
+   kernels with the pages as a source (`manyLights/vsmSource.ts`) run where the device has the buffers they ask for, else as today. The samples ask for
+   the pages they read (as Unreal's MegaLights marks them), so pages nobody reads are not drawn; a sampled light that loses its
+   own full-rate mask says what still needs one (blended surfaces, lobes, the fog's volume). The old shadow maps of sampled
+   lights are no longer drawn while every reader has another way, and are there again in the same frame when one has not:
+   never a frame with the light unshadowed or doubly shadowed, by a test of each change (pool full, kernel still compiling,
+   many lights off, light leaves the table, view joins).
+3. **K108** if it costs less than half a day.
+**Oracles:** the null device's log, one and four views, steady and moving; zero allocation; still frames draw no page; a caster on
+both paths gives the same set of (instance, page) pairs as a brute-force cut on the CPU. For the laptop: `terrain3d`, `manylights3d`,
+`clustershadows3d`, `volumetric3d`; what each must show and which counters it must print.
+
+### N — the main light's names, and lightmaps on terrain (Sonnet; 2 days, est.). Branch `cm4/n-names-terrain-lightmaps`
+
+Yours: `frame/graphPlacement.ts` and the shader graph's core templates for R120, `frame/terrainRows.ts`, `passes/kinds/terrain.rs`,
+`shaders/kinds/terrain*.wgsl`, `passes/lighting/lightmaps.rs`. **Not yours:** `terrain_details*`, `shaders/lighting/`.
+1. **R120:** `uMycoMainLightDir` and `uMycoMainLightColor` in graphs and shader assets, in every template that runs user code (surfaces,
+   casters, decals, sprites and particles where they have them): the same light, the same sense, the same units as on Babylon's path
+   (read `babylon/` for which light it is when there are several or none), from the frame's lighting block. Refusals by name go.
+2. **K84:** a terrain with a baked lightmap shows it, and its `baked` lights go out only where it has one. Textures a stage are at the
+   limit (R160: 16): reuse the lightmap array other kinds bind, with the terrain's rectangle in its row. If that cannot hold it,
+   stop and write down the two best ways with their costs instead of building one.
+**Oracles:** values worked out by hand for one light and for none; the null device's log; the shader graph's own tests; a terrain
+with and without a lightmap in one World. For the laptop: which fixture shows each.
