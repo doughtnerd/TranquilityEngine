@@ -343,12 +343,12 @@ describe("shader graphs on the core frame", () => {
     const models = Object.fromEntries(SHADER_GRAPH_TARGETS.map((t, i) => [t, row(rows[i]!).shader === 0 ? null : row(rows[i]!).model]));
     expect(models).toEqual({ lit: "default", unlit: "unlit", physical: "default", hair: "hair", skin: "skin", eye: "eye", subsurface: "subsurface", decal: "default", "sprite-lit": "sprite", "sprite-unlit": "sprite", "sprite-custom-lit": "sprite", fog: null });
     expect(shaderRegistry(context.host).refusals()).toBe(0);
-    for (const [target, what] of [["unlit", "F5"], ["hair", "D18′"], ["skin", "D18′"], ["eye", "D18′"], ["subsurface", "D18′"], ["decal", "D15a"], ["sprite-lit", "D16"], ["sprite-unlit", "D16"], ["sprite-custom-lit", "D16"], ["fog", "CM5"]] as const) {
+    for (const [target, what] of [["unlit", "F5"], ["hair", "D18′"], ["skin", "D18′"], ["eye", "D18′"], ["subsurface", "D18′"], ["sprite-lit", "D16"], ["sprite-unlit", "D16"], ["sprite-custom-lit", "D16"], ["fog", "CM5"]] as const) {
       const said = warnings(`g/${target}.shadergraph.json`);
       expect(said, target).toHaveLength(1);
       expect(said[0], target).toContain(what);
     }
-    for (const target of ["lit", "physical"]) expect(warnings(`g/${target}.shadergraph.json`)).toEqual([]);
+    for (const target of ["lit", "physical", "decal"]) expect(warnings(`g/${target}.shadergraph.json`)).toEqual([]);
   });
 
   it("turns a material's keywords on by the shader's bits, and compiles again for the shader level where the graph asks it", async () => {

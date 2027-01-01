@@ -194,7 +194,6 @@ export function placeGraph(c: CompiledShaderGraph, sites: readonly OldNameSite[]
   if (f.refraction) refused.push(`the Refraction output (${LAYERS})`);
   if (f.skin?.translucent || f.subsurface?.thickness) refused.push(`translucency (${LIGHTING})`);
   if (f.decal?.emits) refused.push("a decal's Emission and Emission Opacity (an emissive decal is light over the finished surface: F23)");
-  if (f.decal && /\bmycoMainLight(Toward|Radiance)\s*\(/.test(textOf(c))) refused.push("the main light in a decal, which is drawn before the lights are bound and reads the default sun");
 
   // What the surface computes for the later slots.
   const metalRough = f.metalness !== null || f.roughness !== null;
@@ -258,6 +257,7 @@ export function placeGraph(c: CompiledShaderGraph, sites: readonly OldNameSite[]
     specular ? "surface.albedo = mycoGraphBase * (vec3f(1.0) - mycoGraphSpecular) * (1.0 - surface.metallic);\nsurface.reflectivity = mycoGraphSpecular * (1.0 - surface.metallic) + mycoGraphBase * surface.metallic;" : null,
     f.emission ? "surface.emissive = mycoGraphEmission;" : null,
   ]);
+  if (f.decal && code.some(({ wgsl }) => /\bfn mycoMainLight(Toward|Radiance)\(/.test(wgsl))) refused.push("the main light in a decal, which is drawn before the lights are bound and reads the default sun");
   const uniforms = coreValueLayout(c.uniforms).values.map(({ uniform, type }) => ({ name: uniform.name, type }));
   return { model, code, uniforms, refused, fault: null, faultWith: faultWithKeywords(textOf(c)), vertexColor };
 }
