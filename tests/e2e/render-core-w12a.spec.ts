@@ -153,12 +153,13 @@ for (const fixture of ["instances3d", "static3d", "graph3d", "clusters3d", "ligh
       // The same draws: the worker's core planned and drew the World the page's packets described.
       expect(drawn.stats.drawCalls).toBe(control.stats.drawCalls);
       expect(drawn.stats.triangles).toBe(control.stats.triangles);
-      // The pictures, recorded: the worker's against the page's, and each against itself (its clock stopped).
+      // The worker's picture is the page's; each against itself (its clock stopped) is recorded.
       const vs = compareImages(control.shots[1]!, drawn.shots[1]!);
       const self = [compareImages(control.shots[0]!, control.shots[1]!), compareImages(drawn.shots[0]!, drawn.shots[1]!)];
       const numbers = `worker against page: ${vs.mae.toFixed(4)} levels, ${(vs.share * 100).toFixed(3)} % over 8; page against itself ${self[0]!.mae.toFixed(4)}, worker against itself ${self[1]!.mae.toFixed(4)}`;
       test.info().annotations.push({ type: "picture", description: numbers });
       console.log(`[render-core-w12a] ${fixture}: ${numbers}`);
+      expect(vs.share, numbers).toBeLessThan(0.005);
     } finally {
       if (!onPage.isClosed()) await onPage.close();
       await inWorker.close();

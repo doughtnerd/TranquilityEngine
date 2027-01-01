@@ -2914,3 +2914,9 @@ their own entries above.
     shadows of its houses, boats and headland. Its canvas is white on both renderers until automatic exposure (CM5).
   - First load (K111): the Harbour 59.7 s for 237 pipelines, 57 colour modules of some 7 s each. Not to be held against the 28.8 s before,
     which was the harness tier with 39 modules of some 5 s; what the pages' lookup adds to a module is to be measured.
+  - `render-core-w12a`, whole, run by the owner: twelve passed, eleven with 0.0000 levels between worker and page. `instances3d` differed by
+    14.8 levels, 52 % over 8, and passed: the first five cases recorded the picture and did not judge it. They do now (0.5 % at most). The
+    cause is K117: in one arm the whole scene was in shadow.
+  - Section 3's unit tests: 66 of 67 pass. `coreCascades.test.ts`' steady frame allocates in Babylon's host (T-g, left as it is).
+  - **Playwright empties `test-results/` when it starts**, harness runs and exports with it. Give it another folder (`--output`) where those
+    are to be kept: the captures of 2026-12-31 and 2027-01-01 are gone, their numbers are in this log.
