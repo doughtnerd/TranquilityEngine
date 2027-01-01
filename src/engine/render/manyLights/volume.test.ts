@@ -68,7 +68,7 @@ describe("the volume kernel (ADR 0783 §7)", () => {
     const kinds = (v: number) => volumeKernel(v).bindings.map((b) => `${b.binding}:${b.kind}`).filter((k) => !k.startsWith("64:") && !k.startsWith("65:") && !k.startsWith("66:"));
     expect(volumeKernel(0).bindings.slice(-3).map((b) => `${b.binding}:${b.kind}`)).toEqual(["64:filterTexture", "65:sampler", "66:storage"]);
     expect(kinds(0)).toEqual(["0:read", "1:read", "2:read", "3:writeTexture", "4:read"]);
-    expect(kinds(TRACE_VARIANT.VIRTUAL_MAP)).toEqual([...kinds(0), "5:read", "6:read", "7:read", "8:read", "9:depthTexture", "10:depthTexture", "11:read"]);
+    expect(kinds(TRACE_VARIANT.VIRTUAL_MAP)).toEqual([...kinds(0), "5:read", "6:read", "7:read", "8:read", "9:depthTexture", "10:depthTexture", "11:uniform"]);
     // Only a variant with the map reads its coarse mips (the froxel's footprint).
     expect(volumeKernel(TRACE_VARIANT.VIRTUAL_MAP).code).toContain("mlVsmFootprintScale = params.size.y");
     expect(volumeKernel(0).code).not.toContain("mlVsmFootprintScale");

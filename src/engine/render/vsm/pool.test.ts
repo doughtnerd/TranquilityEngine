@@ -18,7 +18,7 @@ describe("the VSM pool layout (ADR 0782 §3)", () => {
     expect(layout.lists[LISTS.COMPOSE]!.capacity).toBe(512);
     expect(layout.lists[LISTS.FREE]).toEqual({ first: 0, capacity: 1024 });
     expect(layout.lists[LISTS.RECLAIM]).toEqual({ first: 1024, capacity: 1024 });
-    expect(layout.lists[LISTS.PAIRS]!.capacity).toBe(65536);
+    expect(layout.lists[LISTS.PAIRS]!.capacity).toBe(262144);
   });
 
   it("starts with every page free (page 0 on top), no owner, no entry with a page", () => {

@@ -6,6 +6,7 @@ import { bindGroupLayoutEntries } from "../gpuKernels/webgpu";
 import { LOCAL_NEAR, LOCAL_POSE, spotClip } from "../vsm/pageMath";
 import { VSM_RULES } from "../vsm/rules";
 import { fakeGpu } from "./fakeGpu.testSupport";
+import { volumeKernel } from "./volume";
 import { Trace, traceKernel, traceSources, TRACE_VARIANT, type TraceInputs } from "./trace";
 import { ML_VSM_RULES, VIRTUAL_MAP_SOURCE, VsmRequests, VSM_REQUEST_KERNEL, VSM_TRACE_PARAMS, VSM_TRACE_STEPS, type VsmSourceResources } from "./vsmSource";
 
@@ -128,10 +129,15 @@ describe("the trace's virtual-map variant", () => {
       ...[7, 8, 9, 10].map((binding) => ({ binding, visibility: 4, buffer: { type: "read-only-storage" } })),
       { binding: 11, visibility: 4, texture: { sampleType: "depth" } },
       { binding: 12, visibility: 4, texture: { sampleType: "depth" } },
-      { binding: 13, visibility: 4, buffer: { type: "read-only-storage" } },
+      { binding: 13, visibility: 4, buffer: { type: "uniform" } },
     ]);
     expect(VIRTUAL_MAP_SOURCE.bindings).toHaveLength(7);
     expect(traceKernel(traceSources(0)).code).toContain("fn traceVirtualShadow(light: u32, origin: vec3f, goal: vec3f) -> MlTrace {\n  return MlTrace(0.0, false);");
+  });
+
+  it("asks a device for ten storage buffers at most, with the distance field too", () => {
+    const counted = [traceKernel(traceSources(TRACE_VARIANT.VIRTUAL_MAP | TRACE_VARIANT.DISTANCE_FIELD)), volumeKernel(TRACE_VARIANT.VIRTUAL_MAP | TRACE_VARIANT.DISTANCE_FIELD)];
+    for (const k of counted) expect(k.bindings.filter((b) => b.kind === "read" || b.kind === "storage").length).toBeLessThanOrEqual(10);
   });
 
   it("binds the frame's maps when given and the stub kernel without, making nothing on a steady frame", () => {
@@ -172,7 +178,7 @@ describe("the samples' page requests", () => {
       "texture",
       "read-only-storage",
       "storage",
-      "read-only-storage",
+      "uniform",
     ]);
   });
   it("records one dispatch over the sample pixels, writes the frame's settings, and rebinds only for new resources", () => {
