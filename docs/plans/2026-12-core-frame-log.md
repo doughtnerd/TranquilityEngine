@@ -2902,3 +2902,11 @@ their own entries above.
   - For D8c3: a new view texture kept one frame, `gi.state` (`rgba16float`, bindings 229 to 231); a probe's state is 10 words, so size
     `probeMaps` by `probeMapWords`; the alphas of the gather's and the resolve's textures mean other things now (`gi/gatherHistory.ts`).
   - Many lights' clamp (K107) and this one are the same form in two folders; to share once D8c2 has landed.
+- **The virtual shadow maps switched on, first look on the laptop (2027-01-01).** One fault, K117: open ground all in shadow. Fixed, to be
+  seen again.
+  - With them off, twelve fixtures give the numbers they gave before D8b3b. With them on the core stands perfectly still in all four run.
+  - `shadows3d` is right: 1.4 levels, 1.5 % over 8, every shadow whole. `clusters3d`'s ridge is lit as it should be where Babylon's own
+    virtual maps put most of it in shadow (K78).
+  - The views `lod-*`, `clusters-*`, `cluster-shadow`, `skinned-respawn` and `terrain-far` played at 60 frames a second, before the switch.
+  - The flicker before K114, still camera, pixels over 5 and over 10 levels below and above their mean: `medium` the ball 1682/444 and
+    2620/925 (worst 95), the wall's top 952/6 and 1560/28; `high` the ball 724/157 and 1445/540 (worst 54), the wall's top 1479/62 and 2735/503.

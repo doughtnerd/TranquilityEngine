@@ -1983,7 +1983,7 @@ const SET_RESOURCES: usize = 21 + super::froxels::SET_TEXTURES + super::sky::SET
 
 /// The own-target sets a frame has at most (task V1b): own set `k` is the graph's view `k` (its passes are declared
 /// in it, [`OwnTargets::view`]), so as many as the graph has views beside the frame's own (`graph::MAX_VIEWS`, 16),
-/// and as many as the GPU context's texture pool holds without growing (`gpu::TEXTURE_SLOTS`, 352)
+/// and as many as the GPU context's texture pool holds without growing (`gpu::TEXTURE_SLOTS`, 360)
 /// beside the shared set, the shadow maps' names (`graph::names::SHADOW_FORMATS`), the lighting
 /// group's (`lighting::POOL_TEXTURES`), the environment's, the sky's, and the kernel modules', the captures' and the mirrors'
 /// (`lighting::KERNEL_TEXTURES`): six.

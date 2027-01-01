@@ -15,6 +15,7 @@ use gbuffer_host::{common, errors, ViewRow, IN_DEVICE, VIEWS as VIEW_ROWS};
 use kinds_host::{Scene, CASCADE, COLOUR, GEOMETRY, POINT, SPOT};
 use render_abi::tables::{fog_flags, frame_flags, light_flags, light_kind, probe_flags, probe_kind, terrain_detail_flags, tier_flags, view_flags};
 use render_abi::{AmbientOcclusion, Light, Pass, Probe, TerrainDetail, View, VirtualShadows as Record, WireRecord};
+use render_core::kernels::vsm::layout::{map, map_flags};
 use render_core::passes::kinds::{BuiltIn, Kinds, VirtualShadows};
 use render_device::{BindingResource, BufferId, Caps, PassCommand, TextureId};
 use render_null::{DrawLog, MadeKind, DEFAULT_CAPS};
@@ -27,6 +28,7 @@ const PROBES: u32 = Probe::DESC.id;
 const SUN_ROW: usize = 1;
 const SPOT_ROW: usize = 2;
 const POINT_ROW: usize = 3;
+const PAGES: &str = "virtualShadows/compute/pages";
 const PROJECT: &str = "virtualShadows/compute/minMax";
 const MASKS: &str = "virtualShadows/draw/masks";
 /// `View.kind` of a probe's face.
@@ -313,6 +315,34 @@ fn a_light_has_its_own_map_until_the_pages_can_be_read_and_then_theirs() {
         log = world.moved();
     }
     panic!("the pages were never read");
+}
+
+/// A page's depth bounds are worked out in the frame that draws it and in no other, and bounds that were never written say
+/// that all of the page is in shadow. So the pages drawn while the bounds' kernel is still being made are drawn again.
+#[test]
+fn the_pages_drawn_before_their_bounds_could_be_are_drawn_again() {
+    let mut world = World::bare(&[WHOLE]);
+    world.ask(1);
+    let mut log = world.end();
+    let mut unbounded = 0;
+    for _ in 0..WARM {
+        if has(&log, PROJECT) {
+            assert!(unbounded > 0, "pages were drawn before");
+            let rows = &world.held[&BufferId(world.named["vsm.maps"])];
+            let at = map::FLAGS as usize * 4;
+            let flags = u32::from_le_bytes(rows[at..at + 4].try_into().unwrap());
+            assert_eq!(flags, map_flags::LIVE | map_flags::INVALIDATE, "the sun's finest level");
+            let after = world.frame();
+            assert!(has(&after, PROJECT));
+            let rows = &world.held[&BufferId(world.named["vsm.maps"])];
+            let flags = u32::from_le_bytes(rows[at..at + 4].try_into().unwrap());
+            assert_eq!(flags, map_flags::LIVE, "once");
+            return;
+        }
+        unbounded += usize::from(has(&log, PAGES));
+        log = world.frame();
+    }
+    panic!("the bounds were never worked out");
 }
 
 /// The same draws with and without the record until the lights change over, whatever the record asks for.

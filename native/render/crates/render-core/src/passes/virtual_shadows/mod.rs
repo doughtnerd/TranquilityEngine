@@ -78,7 +78,9 @@
 //!
 //! **A page that is read has been filled.** One is `VALID` once it was cleared and all its pairs had room; a caster whose
 //! pipeline or textures are not there is left out of the cull, and its pages are drawn again when they are
-//! (`raster.rs`). Under pressure a page is not `VALID` and a coarser level is read in its place.
+//! (`raster.rs`). Under pressure a page is not `VALID` and a coarser level is read in its place. **Its bounds are worked
+//! out in the frame that draws it, and in no other**: what a frame drew without them (their kernels are made after the
+//! pages') is drawn again, for bounds never written say that all of the page is in shadow.
 
 mod casters;
 mod chains;
@@ -168,7 +170,7 @@ pub struct VirtualShadows {
     whole: Option<(u32, Settings)>,
     /// The frame whose casters were planned ([`Paged`]).
     planned: Option<u32>,
-    /// Whether the pages' work ran in the frame before.
+    /// Whether the pages' work ran in the frame before, whole: what it drew has its bounds too.
     ran_before: bool,
     /// What `vsm.maps` and `vsm.lights` hold.
     sent_maps: Vec<u32>,
@@ -694,7 +696,10 @@ impl Kind for VirtualShadows {
         if before != Self::BEFORE {
             return;
         }
-        self.ran_before = self.pages.ran() && (self.raster.filled() || !self.raster.declared());
+        // (pages drawn without their bounds would read as all shadow for as long as they are kept; on a device that
+        // cannot work the bounds out no light ever reads them)
+        let bounded = self.bounds.ran() || self.bounds.refusal().is_some();
+        self.ran_before = self.pages.ran() && (!self.raster.declared() || (self.raster.filled() && bounded));
         self.settings = asked(setup.frame);
         let mut repeats = [Repeat::ONCE; PARAM_SLOTS];
         if self.settings.is_some() {
