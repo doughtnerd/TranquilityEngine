@@ -2,7 +2,6 @@
 //@@ keywords
 //@@ values 16
 //@@ value uP1_Tint vec4f
-//@@ refused a decal's opacities, occlusion and projection (D15a)
 //@@ slot vertex.definitions
 // Myco shader graph
 @group(1) @binding(10) var uP4_Map: texture_2d<f32>;
@@ -85,6 +84,11 @@ var mOut_emissionOpacity: f32 = 1.0;
 surface.albedo = mOut_baseColor;
 surface.alpha = mOut_alpha;
 surface.normal_w = mycoGraphNormal(surface.pos_w, mycoFaceNormal(surface.normal_w), surface.uv, surface.tangent, mOut_normal);
+#ifdef TEMPLATE_DECALS
+decal_has_normal = 1.0;
+decal_opacity = clamp(vec3f(mOut_baseColorOpacity, mOut_normalOpacity, mOut_maskOpacity), vec3f(0.0), vec3f(1.0));
+surface.occlusion = clamp(mOut_decalAo, 0.0, 1.0);
+#endif
 mycoGraphMetalRough = vec2f(mOut_metalness, mOut_roughness);
 mycoGraphEmission = mOut_emission;
 //@@ slot fragment.metallicRoughness

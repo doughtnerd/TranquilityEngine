@@ -1,0 +1,19 @@
+{
+  "format": "myco.shader@1",
+  "target": "lit",
+  "properties": [
+    {
+      "name": "Tint",
+      "type": "color",
+      "value": "#e0a020"
+    },
+    {
+      "name": "Radius",
+      "type": "float",
+      "value": 0.33
+    }
+  ],
+  "wgsl": {
+    "code": "fn surface(s: MycoSurfaceInput, out: ptr<function, MycoSurface>) {\n  let away = abs(length(s.uv - vec2f(0.5)) - uniforms.Radius);\n  (*out).baseColor = uniforms.Tint.rgb;\n  (*out).alpha = 1.0 - smoothstep(0.08, 0.1, away);\n  (*out).roughness = 0.3;\n}"
+  }
+}

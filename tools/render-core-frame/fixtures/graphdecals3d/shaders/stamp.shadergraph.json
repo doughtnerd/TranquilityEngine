@@ -1,0 +1,186 @@
+{
+  "format": "myco.shadergraph@1",
+  "target": "decal",
+  "properties": [
+    {
+      "name": "Map",
+      "type": "texture",
+      "value": "textures/mark.png"
+    },
+    {
+      "name": "Ridges",
+      "type": "texture",
+      "value": "textures/ridges.png"
+    },
+    {
+      "name": "Tint",
+      "type": "color",
+      "value": "#ffffff"
+    },
+    {
+      "name": "ColourOpacity",
+      "type": "float",
+      "value": 1
+    },
+    {
+      "name": "NormalOpacity",
+      "type": "float",
+      "value": 1
+    },
+    {
+      "name": "MaskOpacity",
+      "type": "float",
+      "value": 1
+    }
+  ],
+  "nodes": [
+    {
+      "id": "output",
+      "type": "output",
+      "position": [
+        900,
+        0
+      ],
+      "inputs": {
+        "metalness": 0,
+        "roughness": 0.25,
+        "decalAo": 0.6
+      }
+    },
+    {
+      "id": "map",
+      "type": "property",
+      "position": [
+        0,
+        0
+      ],
+      "settings": {
+        "property": "Map"
+      }
+    },
+    {
+      "id": "texel",
+      "type": "sampleTexture",
+      "position": [
+        200,
+        0
+      ]
+    },
+    {
+      "id": "tint",
+      "type": "property",
+      "position": [
+        200,
+        160
+      ],
+      "settings": {
+        "property": "Tint"
+      }
+    },
+    {
+      "id": "colour",
+      "type": "multiply",
+      "position": [
+        500,
+        0
+      ]
+    },
+    {
+      "id": "ridges",
+      "type": "property",
+      "position": [
+        0,
+        320
+      ],
+      "settings": {
+        "property": "Ridges"
+      }
+    },
+    {
+      "id": "slope",
+      "type": "sampleTexture",
+      "position": [
+        200,
+        320
+      ],
+      "settings": {
+        "type": "normal"
+      }
+    },
+    {
+      "id": "colouropacity",
+      "type": "property",
+      "position": [
+        500,
+        440
+      ],
+      "settings": {
+        "property": "ColourOpacity"
+      }
+    },
+    {
+      "id": "normalopacity",
+      "type": "property",
+      "position": [
+        500,
+        520
+      ],
+      "settings": {
+        "property": "NormalOpacity"
+      }
+    },
+    {
+      "id": "maskopacity",
+      "type": "property",
+      "position": [
+        500,
+        600
+      ],
+      "settings": {
+        "property": "MaskOpacity"
+      }
+    }
+  ],
+  "edges": [
+    {
+      "from": "map.out",
+      "to": "texel.texture"
+    },
+    {
+      "from": "texel.rgb",
+      "to": "colour.a"
+    },
+    {
+      "from": "tint.out",
+      "to": "colour.b"
+    },
+    {
+      "from": "colour.out",
+      "to": "output.baseColor"
+    },
+    {
+      "from": "texel.a",
+      "to": "output.alpha"
+    },
+    {
+      "from": "ridges.out",
+      "to": "slope.texture"
+    },
+    {
+      "from": "slope.rgb",
+      "to": "output.normal"
+    },
+    {
+      "from": "colouropacity.out",
+      "to": "output.baseColorOpacity"
+    },
+    {
+      "from": "normalopacity.out",
+      "to": "output.normalOpacity"
+    },
+    {
+      "from": "maskopacity.out",
+      "to": "output.maskOpacity"
+    }
+  ]
+}

@@ -123,11 +123,19 @@ pub fn camera_world(view: &[f32; 16]) -> [f32; 16] {
     out
 }
 
-/// A view's record, of its `View` columns.
-pub fn view(view_projection: &[f32; 16], view: &[f32; 16], projection: &[f32; 16]) -> [u32; VIEW_WORDS] {
+/// A view's record, of its `View` columns, the frame's `time` in seconds and the `size` of the view's target in pixels
+/// (the last two a registered shader's alone: `decals_graph.wgsl`'s `GraphView`).
+pub fn view(
+    view_projection: &[f32; 16],
+    view: &[f32; 16],
+    projection: &[f32; 16],
+    time: f32,
+    size: [u32; 2],
+) -> [u32; VIEW_WORDS] {
     let mut out = [0u32; VIEW_WORDS];
     let world = camera_world(view);
-    let kind = [if projection[15] == 1.0 { 1.0 } else { 0.0 }];
+    let orthographic = if projection[15] == 1.0 { 1.0 } else { 0.0 };
+    let kind = [orthographic, time, size[0] as f32, size[1] as f32];
     let values = view_projection.iter().chain(view).chain(&world).chain(&kind);
     for (word, value) in out.iter_mut().zip(values) {
         *word = value.to_bits();
@@ -214,9 +222,13 @@ mod tests {
         }
         let mut projection = [0.0; 16];
         projection[11] = 1.0;
-        assert_eq!(view(&camera, &camera, &projection)[48], 0.0f32.to_bits());
+        let kind = |projection: &[f32; 16]| {
+            let words = view(&camera, &camera, projection, 2.5, [640, 360]);
+            [48, 49, 50, 51].map(|at| f32::from_bits(words[at]))
+        };
+        assert_eq!(kind(&projection), [0.0, 2.5, 640.0, 360.0]);
         (projection[11], projection[15]) = (0.0, 1.0);
-        assert_eq!(view(&camera, &camera, &projection)[48], 1.0f32.to_bits());
+        assert_eq!(kind(&projection), [1.0, 2.5, 640.0, 360.0]);
     }
 
     #[test]

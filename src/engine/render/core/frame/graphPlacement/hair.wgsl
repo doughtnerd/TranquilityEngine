@@ -83,6 +83,9 @@ var mOut_hairTransmission: f32 = 0.5;
 surface.albedo = mOut_baseColor;
 surface.alpha = mOut_alpha;
 surface.normal_w = mycoGraphNormal(surface.pos_w, mycoFaceNormal(surface.normal_w), surface.uv, surface.tangent, mOut_normal);
+#ifdef TEMPLATE_DECALS
+decal_has_normal = 1.0;
+#endif
 mycoGraphClip = 0.5;
 mycoGraphEmission = mOut_emission;
 //@@ slot alphaTestCutoff

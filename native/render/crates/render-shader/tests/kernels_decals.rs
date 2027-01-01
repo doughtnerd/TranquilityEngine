@@ -4,11 +4,18 @@
 //! what a rasteriser makes of them; the fades, the planes a pixel adds, the patched targets and the surface under a
 //! decal to the formulas of `src/engine/render/babylon/{decals,decalBuffer,decalSurface}.ts`, written out below.
 //!
+//! The template a registered shader's decals are drawn with (task K83; `decals_graph.wgsl`) is run as it is composed
+//! with no shader's code: its opacities against the planes of the built-in decal, and its normal in the world.
+//!
 //! Not run: the entry points, which read textures.
 
 mod kernel_eval;
 
 use kernel_eval::{agree, cases, word, Evaluator};
+use render_shader::decals::{DECALS, DEFINES};
+use render_shader::frame::{Request, Shaders};
+use render_shader::key::ShaderKey;
+use render_shader::kind::Hooks;
 
 const DRAW: &str = include_str!("../../../shaders/kinds/decals_draw.wgsl");
 const RESOLVE: &str = include_str!("../../../shaders/kinds/decals_resolve.wgsl");
@@ -17,7 +24,17 @@ const UNPACK: &str = include_str!("../../../shaders/lighting/decals.wgsl");
 /// [`DRAW`] with `smoothstep` and `mix` written out, which naga's evaluator does not have: the specification's
 /// formulas, declared in the module under the built-ins' names (`mix` of vectors under one of its own).
 fn draw_module() -> Evaluator {
-    let text = DRAW.replace("mix(vec3f(", "mix_vectors(vec3f(");
+    evaluator(DRAW)
+}
+
+/// The template of a registered shader's decals, composed with no code in its slots.
+fn graph_text() -> String {
+    let request = Request { template: &DECALS, defines: &DEFINES, hooks: &Hooks::NONE, key: &ShaderKey::new(0) };
+    Shaders::BUILTIN.compose(&request).unwrap_or_else(|why| panic!("{why}")).into_text()
+}
+
+fn evaluator(text: &str) -> Evaluator {
+    let text = text.replace("mix(vec3f(", "mix_vectors(vec3f(");
     Evaluator::new(&format!(
         "{text}
 fn smoothstep(low: f32, high: f32, x: f32) -> f32 {{
@@ -106,6 +123,19 @@ fn the_structs_are_the_records_the_core_writes() {
     ];
     assert_eq!(of(&module, "Decal"), (named(&decal), 192));
     assert_eq!(of(&module, "Shown"), (named(&[("decal", 0), ("fade", 4)]), 8));
+    let graph = naga::front::wgsl::parse_str(&graph_text()).expect("the module");
+    let view = [
+        ("view_projection", 0),
+        ("view", 64),
+        ("inverse_x", 128),
+        ("inverse_y", 144),
+        ("inverse_z", 160),
+        ("eye", 176),
+        ("orthographic", 192),
+        ("time", 196),
+        ("size", 200),
+    ];
+    assert_eq!(of(&graph, "GraphView"), (named(&view), 208), "the same record");
     let material = [("base_colour", 0), ("emissive", 16), ("surface", 32), ("extra", 48), ("uv_transform", 64), ("maps", 80)];
     assert_eq!(of(&module, "DecalMaterial"), (named(&material), 96));
 }
@@ -326,6 +356,51 @@ fn a_pixel_gives_each_plane_what_the_decal_affects() {
     near(&planes(&mut module, 7, a, 0.0)[4..8], &[0.0; 4], 0.0, "no normal of its own");
     let multiplied = [[0.0; 4], [0.0; 4], [0.0; 4], [0.9, 0.7, 0.6, 1.0]];
     near(&planes(&mut module, 8, a, 0.6), &multiplied.concat(), 1e-6, "multiply");
+}
+
+/// `graph_out`: [`planes`]' pixel, by a shader with opacities of its own.
+fn graph_planes(module: &mut Evaluator, flags: u32, strength: f32, share: f32, opacity: [f32; 3]) -> Vec<f32> {
+    let mut words = vec![flags];
+    words.extend([strength, 0.8, 0.4, 0.2, 0.6, 0.0, -0.8, share, 1.0, 0.9, 0.3].map(f32::to_bits));
+    words.extend(opacity.map(f32::to_bits));
+    floats(module, "graph_out", &words)
+}
+
+#[test]
+fn a_shaders_opacities_each_weaken_their_own_plane_and_the_rest_is_the_built_in_decals() {
+    let (mut built_in, mut graph) = (draw_module(), evaluator(&graph_text()));
+    for flags in [7, 1, 2, 4, 3, 8] {
+        for (strength, share) in [(0.5, 0.6), (1.0, 0.0), (1.0, 1.0)] {
+            let whole = planes(&mut built_in, flags, strength, share);
+            let of = |graph: &mut Evaluator, opacity| graph_planes(graph, flags, strength, share, opacity);
+            assert_eq!(of(&mut graph, [1.0; 3]), whole, "flags {flags}: nothing held back");
+            for at in 0..3 {
+                let mut opacity = [1.0; 3];
+                opacity[at] = 0.25;
+                let mut want = whole.clone();
+                // premultiplied: the plane's colour and its share alike
+                want[at * 4..at * 4 + 4].iter_mut().for_each(|v| *v *= 0.25);
+                if at == 0 && flags == 8 {
+                    // a multiply decal's product is its base colour's: as much nearer to 1
+                    want[12..15].iter_mut().for_each(|v| *v = 1.0 - (1.0 - *v) * 0.25);
+                }
+                near(&of(&mut graph, opacity), &want, 1e-6, &format!("flags {flags}, opacity {at}"));
+            }
+            let none = of(&mut graph, [0.0; 3]);
+            assert_eq!(none, [&[0.0; 12][..], &[1.0; 4]].concat(), "flags {flags}: a decal that shows nothing");
+        }
+    }
+}
+
+#[test]
+fn a_shaders_decal_reads_the_surfaces_normal_in_the_world() {
+    let mut module = evaluator(&graph_text());
+    // the camera looks along -X: its right is Z, its up Y
+    let turn = [0.0, 0.0, 1.0, 0.0, 1.0, 0.0, -1.0, 0.0, 0.0];
+    let mut of = |normal: [f32; 3]| call(&mut module, "graph_normal_w", &[&turn[..], &normal].concat());
+    near(&of([1.0, 0.0, 0.0]), &[0.0, 0.0, 1.0], 1e-6, "right");
+    near(&of([0.0, 0.0, -2.0]), &[1.0, 0.0, 0.0], 1e-6, "to the eye, and unit length");
+    assert_eq!(of([0.0; 3]), [0.0; 3], "no surface");
 }
 
 #[test]

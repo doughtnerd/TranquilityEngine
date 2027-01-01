@@ -29,11 +29,15 @@
 //! surfaces with no decal, and the frame counts a skipped draw.
 //!
 //! **The key** (`keys::Pass::Decals`' range): `local = generation << 2 | which` ([`BOXES`], [`PACK`], [`PATCH`]), the
-//! generation the layouts' as in `passes/tonemap.rs`.
+//! generation the layouts' as in `passes/tonemap.rs`. A registered shader's is its place in a table of full keys
+//! (`keys::KeyTable`), whose low two bits are [`GRAPH`] ([`graphs`]).
 //!
-//! Left to others: an additive decal (light added after the surface is lit, ADR 0785 section 6.8), and a decal whose
-//! material is a registered shader's.
+//! **A decal of a shader graph or a shader asset** is a registered shader's: [`graphs`].
+//!
+//! Left to others: an additive decal, and the light a decal emits (added after the surface is lit, ADR 0785 section
+//! 6.8).
 
+mod graphs;
 mod plan;
 mod record;
 
@@ -47,7 +51,9 @@ use render_device::{
     FrontFace, PassCommand, RenderPassDesc, RenderPipelineDesc, SamplerBinding, ShaderId, TextureFormat,
     TextureSampleType, TextureViewDimension, Topology,
 };
+use render_shader::decals::{FRAGMENT, VERTEX};
 
+use super::registry::own;
 use super::super::scene::{bytes_of, room, OwnTargets, MAX_OWN, UNIFORM_STRIDE};
 use super::super::{render_pass, timing_tag, CoreFrame};
 use super::{key, Kind, Run, Setup};
@@ -57,6 +63,8 @@ use crate::pipeline::keys::{self, Pass};
 use crate::pipeline::{KeyState, NO_SLOT};
 use crate::{Capacities, FrameContext, Status};
 
+pub(in crate::passes) use graphs::Composed;
+use graphs::Graphs;
 use plan::{Plan, MATERIAL_NORMAL_BOUND, MATERIAL_WORDS};
 pub(in crate::passes) use record::camera_world;
 use record::{DECAL_WORDS, VIEW_WORDS};
@@ -131,19 +139,24 @@ const RESOLVE_SOURCE: &str = include_str!("../../../../../../shaders/kinds/decal
 const BOXES: u32 = 0;
 const PACK: u32 = 1;
 const PATCH: u32 = 2;
+/// A registered shader's boxes: the echo of its full key's first word (`render_shader::frame::WORD_TEMPLATE`).
+const GRAPH: u32 = 3;
 const WHICH_BITS: u32 = 2;
 const GENERATIONS: u32 = 1 << (keys::LOCAL_BITS - WHICH_BITS);
 
 /// A box's vertices (`box_corner`).
 const BOX_VERTICES: u32 = 36;
-/// Commands a view needs (the bind group, the viewport, the scissor, the resolve's draw) and a draw needs.
+/// Commands a view needs (the bind group, the viewport, the scissor, the resolve's draw) and a draw needs (its
+/// pipeline where it is another than the one before's, its material, the draw).
 const VIEW_COMMANDS: usize = 4;
-const DRAW_COMMANDS: usize = 2;
+const DRAW_COMMANDS: usize = 3;
 
-/// The kind's bind-group layouts, all of one generation: the boxes' frame and material groups, the resolves' groups.
+/// The kind's bind-group layouts, all of one generation: the boxes' frame and material groups, a registered shader's
+/// material group, the resolves' groups.
 #[derive(Clone, Copy, Debug)]
 struct Layouts {
     boxes: [BindGroupLayoutId; 2],
+    graph: BindGroupLayoutId,
     pack: BindGroupLayoutId,
     patch: BindGroupLayoutId,
 }
@@ -166,6 +179,7 @@ const NO_PASSES: SetPasses = SetPasses {
 #[derive(Debug)]
 pub struct Decals {
     plan: Plan,
+    graphs: Graphs,
     /// The epoch of the device the layouts are of, 0 before the first, and how many were made (the key's generation).
     epoch: u32,
     generation: u32,
@@ -175,7 +189,7 @@ pub struct Decals {
     upload: PassId,
     sets: [SetPasses; 1 + MAX_OWN],
     /// By place in the plan's materials: this frame's group; null when the device refused it, or when the base colour
-    /// texture the row names is not there yet (its decals wait for it).
+    /// texture the row names (anything of a registered shader's row) is not there yet (its decals wait for it).
     groups: Vec<BindGroupId>,
     commands: Vec<PassCommand>,
     /// `i × UNIFORM_STRIDE` at index `i`.
@@ -188,6 +202,7 @@ impl Default for Decals {
     fn default() -> Self {
         Decals {
             plan: Plan::default(),
+            graphs: Graphs::default(),
             epoch: 0,
             generation: 0,
             layouts: None,
@@ -293,12 +308,15 @@ impl Decals {
     /// A key's which, when it is of the layouts held now.
     fn which(&self, key: u32) -> Option<u32> {
         let local = keys::local(key);
-        (self.generation != 0 && local >> WHICH_BITS == self.generation).then_some(local & ((1 << WHICH_BITS) - 1))
+        (self.generation != 0 && local >> WHICH_BITS == self.generation)
+            .then_some(local & ((1 << WHICH_BITS) - 1))
+            .filter(|&which| which != GRAPH)
     }
 
     /// Asks for the three pipelines; whether all of them are ready.
     fn ready(&mut self, setup: &mut Setup<'_>) -> bool {
         self.slots = [NO_SLOT; 3];
+        self.graphs.begin();
         if self.layouts.is_none() || self.epoch != setup.frame.device_epoch {
             return false;
         }
@@ -307,6 +325,7 @@ impl Decals {
                 *slot = setup.pipelines.request_on(key, NO_SLOT, self.epoch);
             }
         }
+        self.graphs.ask(&self.plan.materials, self.generation, self.epoch, setup);
         self.slots
             .iter()
             .all(|&slot| setup.pipelines.state(slot) == Some(KeyState::Ready))
@@ -397,6 +416,7 @@ impl Decals {
                     ],
                 )?,
             ],
+            graph: make("decals/layout/graph", &own::layout_entries())?,
             pack: make(
                 "decals/layout/pack",
                 &[texture(1, false), texture(2, false), texture(3, false), texture(4, false)],
@@ -416,6 +436,7 @@ impl Decals {
             )?,
         };
         self.layouts = Some(layouts);
+        self.graphs.detach();
         self.epoch = device.epoch();
         self.generation = if self.generation + 1 >= GENERATIONS { 1 } else { self.generation + 1 };
         Ok(())
@@ -432,6 +453,10 @@ impl Decals {
         };
         self.groups.clear();
         for used in &mut self.plan.materials {
+            if used.shader.shader != 0 {
+                self.groups.push(self.graphs.group(used, layouts.graph, self.generation, frame));
+                continue;
+            }
             let mut entries = [whole(0, materials, MATERIAL_WORDS as u64 * 4); 7];
             let mut bound = [false; 3];
             for (which, &handle) in used.textures.iter().enumerate() {
@@ -509,24 +534,38 @@ impl Decals {
         )?;
         self.commands.clear();
         // resolved once a draw, so each draw skipped is counted
-        let pipeline = frame.pipelines.resolve(self.slots[BOXES as usize]);
-        if !pipeline.is_null() {
-            self.commands.push(PassCommand::SetPipeline(pipeline));
+        let built_in = frame.pipelines.resolve(self.slots[BOXES as usize]);
+        if !built_in.is_null() {
+            self.commands.push(PassCommand::SetPipeline(built_in));
+            let mut bound = built_in;
             for (at, view) in self.plan.views.iter().enumerate() {
                 if view.set != set || view.count == 0 {
                     continue;
                 }
                 begin_view(&mut self.commands, group, at, view.rect);
                 for draw in &self.plan.draws[view.first as usize..(view.first + view.count) as usize] {
+                    let graph = self.plan.materials[draw.material as usize].shader.shader != 0;
+                    let pipeline = if graph { self.graphs.pipeline(draw.material, frame) } else { built_in };
                     let material = self.groups.get(draw.material as usize).copied().unwrap_or(BindGroupId::NULL);
-                    if material.is_null() {
+                    if pipeline.is_null() {
                         continue;
+                    }
+                    if material.is_null() {
+                        if graph {
+                            frame.pipelines.skip();
+                        }
+                        continue;
+                    }
+                    if pipeline != bound {
+                        self.commands.push(PassCommand::SetPipeline(pipeline));
+                        bound = pipeline;
                     }
                     self.commands.push(PassCommand::SetBindGroup {
                         index: 1,
                         group: material,
-                        offset_first: draw.material,
-                        offset_count: 1,
+                        // (a registered shader's block is at an offset of its group's own)
+                        offset_first: if graph { 0 } else { draw.material },
+                        offset_count: u32::from(!graph),
                     });
                     self.commands.push(PassCommand::Draw {
                         first_vertex: 0,
@@ -735,6 +774,7 @@ impl Kind for Decals {
         let blocks = views.max(materials);
         let commands = 1 + views * VIEW_COMMANDS + capacities.decals as usize * views * DRAW_COMMANDS;
         if !(self.plan.reserve(capacities)
+            && self.graphs.reserve(materials)
             && room(&mut self.groups, materials)
             && room(&mut self.commands, commands)
             && room(&mut self.blocks, blocks * BLOCK_WORDS)
@@ -808,11 +848,19 @@ impl Kind for Decals {
     }
 
     fn pipeline_module_key(&self, key: u32) -> u64 {
-        // the two resolves share a module
-        u64::from(keys::local(key) & ((1 << WHICH_BITS) - 1)).min(1)
+        match self.graphs.shader(key, self.generation) {
+            // (past the two below)
+            Some(shader) => shader.hash() | 2,
+            // the two resolves share a module
+            None => u64::from(keys::local(key) & ((1 << WHICH_BITS) - 1)).min(1),
+        }
     }
 
     fn pipeline_module_text(&self, key: u32, text: &mut String) -> bool {
+        if let Some(shader) = self.graphs.shader(key, self.generation) {
+            graphs::ask_for(&shader, text);
+            return true;
+        }
         let Some(which) = self.which(key) else {
             return false;
         };
@@ -821,6 +869,10 @@ impl Kind for Decals {
     }
 
     fn pipeline_label(&self, key: u32) -> Label<'_> {
+        if self.graphs.shader(key, self.generation).is_some() {
+            // (`Composed` puts the shader's name last)
+            return Label::new(Self::NAME, "graph", "none");
+        }
         let name = match self.which(key) {
             Some(BOXES) => "dbuffer",
             Some(PACK) => "pack",
@@ -836,7 +888,8 @@ impl Kind for Decals {
         shader: ShaderId,
         make: impl FnOnce(&RenderPipelineDesc<'_>) -> R,
     ) -> R {
-        let (Some(which), Some(layouts)) = (self.which(key), self.layouts) else {
+        let graph = self.graphs.shader(key, self.generation).map(|_| GRAPH);
+        let (Some(which), Some(layouts)) = (graph.or_else(|| self.which(key)), self.layouts) else {
             return make(&keys::unmade(shader));
         };
         let plain = |format| ColorTarget {
@@ -850,11 +903,16 @@ impl Kind for Decals {
             vertex_entry: "vertex_screen",
             ..keys::unmade(shader)
         };
+        let (boxes, fragment) = if which == GRAPH {
+            ([layouts.boxes[0], layouts.graph], FRAGMENT)
+        } else {
+            (layouts.boxes, "fragment_decal")
+        };
         match which {
-            BOXES => make(&RenderPipelineDesc {
-                vertex_entry: "vertex_decal",
-                fragment_entry: Some("fragment_decal"),
-                layouts: &layouts.boxes,
+            BOXES | GRAPH => make(&RenderPipelineDesc {
+                vertex_entry: VERTEX,
+                fragment_entry: Some(fragment),
+                layouts: &boxes,
                 // The far faces alone: a box the camera is inside has no near ones. Seen from outside, a corner list
                 // of the shader's turns clockwise (`box_corner`; `render-shader/tests/kernels_decals.rs`).
                 cull: CullMode::Front,

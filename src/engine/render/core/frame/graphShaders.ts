@@ -19,7 +19,8 @@
  * import settings did. A steady frame compares two values.
  *
  * **What cannot be drawn** is said once a file, by name: problems the compiler found, outputs the frame has no point
- * for yet, and files it cannot draw at all, which draw the default surface.
+ * for yet, and files it cannot draw at all, whose materials draw the default surface and whose decals
+ * (`decalGraphs.ts`) draw nothing.
  *
  * Imports nothing of Babylon and nothing under `render/babylon/` (`src/engine/tests/coreFramePath.test.ts`).
  */
@@ -309,7 +310,7 @@ class GraphShaders implements MaterialResolver {
       bits[bit >> 5]! |= 1 << (bit & 31);
     }
     const why = drawn.placed.faultWith(new Set(on));
-    if (why !== null) this.warn(`${path}|${why}`, `${where}: ${why}. It draws the default surface with these keywords.`);
+    if (why !== null) this.warn(`${path}|${why}`, `${where}: ${why}. With these keywords a material draws the default surface, a decal nothing.`);
     const made: Chosen = { bits, fault: why !== null };
     drawn.chosen.set(chosen, made);
     return made;
@@ -382,7 +383,7 @@ class GraphShaders implements MaterialResolver {
     const raw = readAsset(path), where = normalizeAssetPath(path), shaderAsset = isShaderAssetPath(path);
     const level = Graphics.tier.shaderLevel;
     const none = (deps: Build["deps"], message: string): Build => {
-      this.warn(`${where}|${message}`, `${where}: ${message}. Its materials draw the default surface.`);
+      this.warn(`${where}|${message}`, `${where}: ${message}. Its materials draw the default surface, its decals nothing.`);
       return { raw, deps, level: undefined, drawn: null };
     };
     if (raw === undefined) return none([], `${shaderAsset ? "the shader" : "the shader graph"} isn't in the project`);

@@ -33,6 +33,7 @@ pub mod chunk;
 pub mod colour;
 pub mod compose;
 pub mod context;
+pub mod decals;
 mod expr;
 pub mod fill;
 pub mod fog;

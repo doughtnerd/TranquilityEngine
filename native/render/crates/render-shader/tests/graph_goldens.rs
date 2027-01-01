@@ -10,6 +10,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use render_shader::context::ShadingModel;
+use render_shader::decals::{self, DECALS};
 use render_shader::fill::Contribution;
 use render_shader::frame::{
     Code, Request, Shader, Shaders, Template, CASTER, COLOUR, GEOMETRY, LOCAL_CASTER, WORD_KEYWORDS,
@@ -259,4 +260,43 @@ fn every_golden_composes_into_the_four_templates_and_validates() {
             assert_eq!(own.contains(&format!("surface.{lane}")), own.contains(&format!("vertex.{lane}")), "{}", golden.name);
         }
     }
+}
+
+/// A decal's template takes the same code (task K83): every graph, a decal graph or not, is a module of it that
+/// validates, with its surface run once, and with no displacement: the box is the projection.
+#[test]
+fn every_golden_composes_into_the_decals_template_and_validates() {
+    let goldens = goldens();
+    for golden in &goldens {
+        for on in [0, (1u64 << golden.keywords.len()) - 1] {
+            let label = format!("{} on a decal with keywords {on:b}", golden.name);
+            let text = golden.compose(&DECALS, &decals::DEFINES, on);
+            let module = validated(&label, &text);
+            for entry in [decals::VERTEX, decals::FRAGMENT] {
+                assert!(module.entry_points.iter().any(|point| point.name == entry), "{label}: {entry}");
+            }
+            assert!(!text.contains("myco_graph__vertex_position"), "{label}");
+            assert_eq!(text.matches("myco_graph__albedoBlock(&surface);").count(), 1, "{label}");
+        }
+    }
+}
+
+/// What a decal's template is told beside the surface: a graph's opacities and occlusion, and whether it makes a
+/// normal. The surfaces' templates, which have no name for it, are told none of it.
+#[test]
+fn a_decal_is_told_a_graphs_opacities_its_occlusion_and_its_normal_alone() {
+    let goldens = goldens();
+    let of = |name: &str| goldens.iter().find(|golden| golden.name == name).expect("a golden");
+    let text = of("decal").compose(&DECALS, &decals::DEFINES, 0);
+    assert!(text.contains("decal_opacity = clamp(vec3f(mOut_baseColorOpacity, mOut_normalOpacity, mOut_maskOpacity), vec3f(0.0), vec3f(1.0));"));
+    assert!(text.contains("surface.occlusion = clamp(mOut_decalAo, 0.0, 1.0);"));
+    assert!(text.contains("decal_has_normal = 1.0;"));
+    // a graph of a surface is laid over whole, and one with no normal leaves the surface's
+    for (name, normal) in [("lit", true), ("unlit", false)] {
+        let text = of(name).compose(&DECALS, &decals::DEFINES, 0);
+        assert_eq!(text.contains("decal_has_normal = 1.0;"), normal, "{name}");
+        assert!(!text.contains("decal_opacity = "), "{name}");
+    }
+    let text = of("decal").compose(&GEOMETRY, &GeometryVariant::new(GeometryVariant::UV).defines(), 0);
+    assert!(!text.contains("decal_opacity") && !text.contains("decal_has_normal"));
 }

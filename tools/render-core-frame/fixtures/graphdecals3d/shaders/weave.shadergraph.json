@@ -1,0 +1,108 @@
+{
+  "format": "myco.shadergraph@1",
+  "target": "decal",
+  "properties": [
+    {
+      "name": "Tint",
+      "type": "color",
+      "value": "#2fb3a0"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "output",
+      "type": "output",
+      "position": [
+        900,
+        0
+      ],
+      "inputs": {
+        "roughness": 0.9
+      }
+    },
+    {
+      "id": "tint",
+      "type": "property",
+      "position": [
+        200,
+        0
+      ],
+      "settings": {
+        "property": "Tint"
+      }
+    },
+    {
+      "id": "uv",
+      "type": "uv",
+      "position": [
+        0,
+        160
+      ]
+    },
+    {
+      "id": "parts",
+      "type": "split",
+      "position": [
+        160,
+        160
+      ]
+    },
+    {
+      "id": "turns",
+      "type": "multiply",
+      "position": [
+        320,
+        160
+      ],
+      "inputs": {
+        "b": 25.13274
+      }
+    },
+    {
+      "id": "wave",
+      "type": "sine",
+      "position": [
+        480,
+        160
+      ]
+    },
+    {
+      "id": "band",
+      "type": "smoothstep",
+      "position": [
+        640,
+        160
+      ],
+      "inputs": {
+        "edge1": -0.2,
+        "edge2": 0.2
+      }
+    }
+  ],
+  "edges": [
+    {
+      "from": "tint.out",
+      "to": "output.baseColor"
+    },
+    {
+      "from": "uv.out",
+      "to": "parts.in"
+    },
+    {
+      "from": "parts.r",
+      "to": "turns.a"
+    },
+    {
+      "from": "turns.out",
+      "to": "wave.in"
+    },
+    {
+      "from": "wave.out",
+      "to": "band.in"
+    },
+    {
+      "from": "band.out",
+      "to": "output.alpha"
+    }
+  ]
+}

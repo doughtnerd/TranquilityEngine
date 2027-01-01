@@ -305,6 +305,24 @@ describe("shader graphs in the core frame's slots", () => {
     expect([placeGraph(wide(64)).fault, placeGraph(wide(65)).fault]).toEqual([null, expect.stringMatching(/take 1040 bytes; .* has 1024/)]);
   });
 
+  it("gives a decal's template alone what a decal asks beside the surface, and refuses what a decal has no place for by name (K83)", () => {
+    const decal = (extra: readonly (readonly [string, string])[] = [], nodes: readonly ReturnType<typeof node>[] = []) =>
+      placeGraph(compile(graph("decal", { baseColorOpacity: 0.5, decalAo: 0.25 }, [...SURFACE, ...nodes], [...SURFACE_EDGES, ...extra] as never, { properties: PROPERTIES })));
+    const block = (p: ReturnType<typeof placeGraph>): string => p.code.find((s) => s.slot === "albedoBlock")!.wgsl;
+    const only = (p: ReturnType<typeof placeGraph>): string => /#ifdef TEMPLATE_DECALS\n([^#]*)#endif/.exec(block(p))?.[1] ?? "";
+    const plain = decal();
+    expect(block(plain)).toMatch(/mOut_decalAo: f32 = 0\.25;[^]*mOut_baseColorOpacity: f32 = 0\.5;/);
+    expect(plain.refused).toEqual([]);
+    expect(only(plain)).toBe("decal_opacity = clamp(vec3f(mOut_baseColorOpacity, mOut_normalOpacity, mOut_maskOpacity), vec3f(0.0), vec3f(1.0));\nsurface.occlusion = clamp(mOut_decalAo, 0.0, 1.0);\n");
+    expect(only(decal([NORMAL as never]))).toContain("decal_has_normal = 1.0;");
+    // a graph of another target lays all of itself: no opacity and no occlusion of its own, and nothing of a decal's in another template
+    expect(only(placeGraph(CASES.lit()))).toBe("decal_has_normal = 1.0;\n");
+    expect(only(placeGraph(CASES.unlit()))).toBe("");
+    // light it gives off, and light it reads
+    expect(decal([["map.rgb", "output.emission"]]).refused).toEqual([expect.stringMatching(/Emission and Emission Opacity .*F23/)]);
+    expect(decal([["light.out", "output.metalness"]], [node("light", "mainLightColor")]).refused).toEqual([expect.stringMatching(/^the main light in a decal/)]);
+  });
+
   const surfaceOf = (line: string): string => `fn surface(s: MycoSurfaceInput, out: ptr<function, MycoSurface>) {\n  ${line}\n}`;
   const placedText = (code: string): string => {
     const p = placeGraph(asset(code));

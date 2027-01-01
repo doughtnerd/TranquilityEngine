@@ -90,6 +90,9 @@ var mOut_normal: vec3f = m5_rgb;
 surface.albedo = mOut_baseColor;
 surface.alpha = mOut_alpha;
 surface.normal_w = mycoGraphNormal(surface.pos_w, mycoFaceNormal(surface.normal_w), surface.uv, surface.tangent, mOut_normal);
+#ifdef TEMPLATE_DECALS
+decal_has_normal = 1.0;
+#endif
 mycoGraphMetalRough = vec2f(mOut_metalness, mOut_roughness);
 mycoGraphEmission = mOut_emission;
 //@@ slot fragment.metallicRoughness
