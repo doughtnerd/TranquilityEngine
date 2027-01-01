@@ -247,7 +247,7 @@ pub const SCREEN_PROBE_PLACE: Kernel = Kernel {
     workgroup: [8, 8, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 57550], [58745, 126060]],
+    parts: &[[0, 57550], [58745, 128453]],
     module: 3,
     bindings: &[
         Binding::new(200, Source::GraphOfView("gi.view"), Bind::Uniform),
@@ -265,7 +265,7 @@ pub const SCREEN_PROBE_TRACE: Kernel = Kernel {
     workgroup: [64, 1, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 57550], [58745, 126060]],
+    parts: &[[0, 57550], [58745, 128453]],
     module: 3,
     bindings: &[
         Binding::new(0, Source::Graph("gi.params"), Bind::Uniform),
@@ -299,7 +299,7 @@ pub const SCREEN_PROBE_FILTER: Kernel = Kernel {
     workgroup: [64, 1, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 57550], [58745, 126060]],
+    parts: &[[0, 57550], [58745, 128453]],
     module: 3,
     bindings: &[
         Binding::new(13, Source::Graph("gi.solid_angles"), Bind::StorageRead),
@@ -316,7 +316,7 @@ pub const GATHER_INTEGRATE: Kernel = Kernel {
     workgroup: [8, 8, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 57550], [58745, 126060]],
+    parts: &[[0, 57550], [58745, 128453]],
     module: 3,
     bindings: &[
         Binding::new(0, Source::Graph("gi.params"), Bind::Uniform),
@@ -341,7 +341,7 @@ pub const REFLECTION_TRACE: Kernel = Kernel {
     workgroup: [8, 8, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 57550], [58745, 126060]],
+    parts: &[[0, 57550], [58745, 128453]],
     module: 3,
     bindings: &[
         Binding::new(0, Source::Graph("gi.params"), Bind::Uniform),
@@ -377,7 +377,7 @@ pub const REFLECTION_RESOLVE: Kernel = Kernel {
     workgroup: [8, 8, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 57550], [58745, 126060]],
+    parts: &[[0, 57550], [58745, 128453]],
     module: 3,
     bindings: &[
         Binding::new(200, Source::GraphOfView("gi.view"), Bind::Uniform),
@@ -398,11 +398,10 @@ pub const GATHER_HISTORY: Kernel = Kernel {
     workgroup: [8, 8, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 57550], [58745, 126060]],
+    parts: &[[0, 57550], [58745, 128453]],
     module: 3,
     bindings: &[
         Binding::new(8, Source::Graph("gi.counters"), Bind::StorageReadWrite),
-        sampler(10, FilterMode::Linear, FilterMode::Linear, AddressMode::ClampToEdge),
         Binding::new(200, Source::GraphOfView("gi.view"), Bind::Uniform),
         Binding::new(205, Source::GraphOfView("gbuffer.view_depth"), sampled(LOADED, TextureViewDimension::D2)),
         Binding::new(206, Source::GraphOfView("gbuffer.normal"), sampled(LOADED, TextureViewDimension::D2)),
@@ -410,7 +409,7 @@ pub const GATHER_HISTORY: Kernel = Kernel {
         Binding::new(212, Source::GraphOfView("gi.gather_diffuse"), sampled(LOADED, TextureViewDimension::D2)),
         Binding::new(213, Source::GraphOfView("gi.gather_specular"), sampled(LOADED, TextureViewDimension::D2)),
         Binding::new(214, Source::Before("gi.diffuse"), sampled(LOADED, TextureViewDimension::D2)),
-        Binding::new(215, Source::Before("gi.specular"), sampled(FILTERED, TextureViewDimension::D2)),
+        Binding::new(215, Source::Before("gi.specular"), sampled(LOADED, TextureViewDimension::D2)),
         Binding::new(216, Source::GraphOfView("gi.diffuse"), stored(TextureFormat::Rgba16Float, TextureViewDimension::D2)),
         Binding::new(217, Source::GraphOfView("gi.specular"), stored(TextureFormat::Rgba16Float, TextureViewDimension::D2)),
         Binding::new(221, Source::GraphOfView("gi.resolved"), sampled(LOADED, TextureViewDimension::D2)),
@@ -426,7 +425,7 @@ pub const DIFFUSE_BILATERAL: Kernel = Kernel {
     workgroup: [8, 8, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 57550], [58745, 126060]],
+    parts: &[[0, 57550], [58745, 128453]],
     module: 3,
     bindings: &[
         Binding::new(200, Source::GraphOfView("gi.view"), Bind::Uniform),
@@ -445,7 +444,7 @@ pub const REFLECTION_BILATERAL: Kernel = Kernel {
     workgroup: [8, 8, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 57550], [58745, 126060]],
+    parts: &[[0, 57550], [58745, 128453]],
     module: 3,
     bindings: &[
         Binding::new(200, Source::GraphOfView("gi.view"), Bind::Uniform),
@@ -464,7 +463,7 @@ pub const SCREEN_PROBE_ADAPTIVE: Kernel = Kernel {
     workgroup: [8, 8, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 57550], [58745, 126060]],
+    parts: &[[0, 57550], [58745, 128453]],
     module: 3,
     bindings: &[
         Binding::new(200, Source::GraphOfView("gi.view"), Bind::Uniform),

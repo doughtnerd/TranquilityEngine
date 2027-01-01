@@ -25,8 +25,11 @@
  * pixels, and what the reflection's own noise explains, kept with the history (`giNoiseStep`). What lies past that
  * shortens the history by how far it lay outside. The form is the many lights' (`manyLights/denoise.ts`, K107; Salvi's
  * variance clipping, GDC 2016, in YCoCg), which this folder may not import, with a reach of its own. A traced
- * reflection's history is read at its virtual image's previous pixel (the point the hit's distance behind the surface along
- * the view ray), §7's "reprojected by the hit's distance".
+ * reflection's history is read at its virtual image's previous pixel (a point behind the surface along the view ray), §7's
+ * "reprojected by the hit's distance": that distance behind a flat mirror, nearer behind one that bulges
+ * (`giImageDistance`, by how the surface turns along the way the image moves). Read at the flat mirror's distance, a
+ * ball's history came from beside its place, every frame while the camera moved, and its reflection smeared (K128). It is
+ * taken from pixels of the same surface alone, and is the surface's own where there are none.
  *
  * Writes this frame's outputs, which are next frame's history (ping-ponged by parity): diffuse with the view depth in
  * alpha, specular with the frames its mean holds, and the state: the frames the diffuse's holds, the reflection's noise,
@@ -100,6 +103,18 @@ FN(KF, giReflectionFrames, KF frames, KF maxFrames, KF coverage, KF distance) {
   return max(min(frames + coverage, most), max(coverage, 1e-3));
 }
 
+// How much a surface bulges (1 / metres; a ball's 1 / radius, below 0 a bowl) from one point of it to another.
+FN(KF, giCurvature, KV3 normalStep, KV3 positionStep) {
+  return dot(normalStep, positionStep) / max(dot(positionStep, positionStep), 1e-12);
+}
+
+// How far behind a mirror the image of what lies distance in front of it stands, seen at cosine from the normal: as far
+// behind a flat one, nearer behind one that bulges (the mirror equation, in the plane of the ray). A bowl's image, which
+// may stand in front of it, is taken for a flat mirror's.
+FN(KF, giImageDistance, KF distance, KF curvature, KF cosine) {
+  return distance / (1.0 + 2.0 * distance * max(curvature, 0.0) / max(cosine, 0.1));
+}
+
 // The running deviation of the frames' reflections (their mean over the pixels around, YCoCg) from the history.
 FN(KF, giNoiseStep, KF noise, KV3 mean, KV3 history, KF share) {
   VAR(KV3, d) = mean - giToYCoCg(history);
@@ -150,6 +165,68 @@ fn giHistoryAt(prev: vec2f, expected: f32) -> GiHistory {
     return GiHistory(vec3f(0.0), vec4f(0.0), vec3f(0.0), false);
   }
   return GiHistory(diffuse / kept, specular / kept, state / kept, true);
+}
+
+// How much the surface at px (world, normal; depth deep) bulges along way (pixels): over the pixels two away on either
+// side that are the same surface's, 0 where neither is.
+fn giBulge(px: vec2i, depth: f32, world: vec3f, normal: vec3f, way: vec2f) -> f32 {
+  let along = vec2i(round(way / max(length(way), 1e-6) * 2.0));
+  var points = array<vec3f, 2>(world, world);
+  var normals = array<vec3f, 2>(normal, normal);
+  for (var k = 0; k < 2; k++) {
+    let q = px + along * (k * 2 - 1);
+    if (any(q < vec2i(0)) || any(q >= vec2i(view.size))) {
+      continue;
+    }
+    let d = textureLoad(depthTex, giImageTexel(q), 0).r;
+    if (giIsSkyDepth(d) || !giHistoryStands(depth, d)) {
+      continue;
+    }
+    points[k] = giToWorld(giPixelPosition(vec2f(q), d));
+    normals[k] = giNormalToWorld(textureLoad(normalTex, giImageTexel(q), 0).xyz);
+  }
+  return giCurvature(normals[1] - normals[0], points[1] - points[0]);
+}
+
+// Last frame's specular at prev (pixels), from the pixels there that hold a surface expected metres deep; else, other.
+fn giSpecularAt(prev: vec2f, expected: f32, other: vec3f) -> vec3f {
+  let at = prev - vec2f(0.5);
+  let f = at - floor(at);
+  var sum = vec3f(0.0);
+  var kept = 0.0;
+  for (var k = 0u; k < 4u; k++) {
+    let o = vec2u(k & 1u, k >> 1u);
+    let q = vec2i(floor(at)) + vec2i(o);
+    if (any(q < vec2i(0)) || any(q >= vec2i(view.size)) || !giHistoryStands(expected, textureLoad(historyDiffuseTex, q, 0).a)) {
+      continue;
+    }
+    let share = select(1.0 - f.x, f.x, o.x == 1u) * select(1.0 - f.y, f.y, o.y == 1u);
+    sum += textureLoad(historySpecularTex, q, 0).rgb * share;
+    kept += share;
+  }
+  return select(other, sum / max(kept, 1e-6), kept >= 0.01);
+}
+
+// Last frame's reflection for px (a surface at world, depth deep; then at prev, before metres deep), whose hit lay
+// distance metres off: where its image was then, or other.
+fn giReflectedBefore(px: vec2i, depth: f32, world: vec3f, prev: vec2f, before: f32, distance: f32, other: vec3f) -> vec3f {
+  let ray = normalize(world - view.eye);
+  let flat = giPreviousPixel(world + ray * distance);
+  if (flat.z <= 0.5) {
+    return other;
+  }
+  let normal = giNormalToWorld(textureLoad(normalTex, giImageTexel(px), 0).xyz);
+  let bulge = giBulge(px, depth, world, normal, flat.xy - prev);
+  let image = giPreviousPixel(world + ray * giImageDistance(distance, bulge, -dot(ray, normal)));
+  if (image.z <= 0.5) {
+    return other;
+  }
+  // The depth the surface's plane has there.
+  let viewNormal = textureLoad(normalTex, giImageTexel(px), 0).xyz;
+  let here = dot(viewNormal, giPixelPosition(vec2f(px), 1.0));
+  let there = dot(viewNormal, giPixelPosition(vec2f(px) + image.xy - prev, 1.0));
+  let steeper = select(1.0, clamp(here / there, 0.5, 2.0), here * there > 0.0);
+  return giSpecularAt(image.xy, before * steeper, other);
 }
 
 // The reflection at px (a traced pixel, depth deep; the resolve's texel, hit its distance and coverage) blended with its
@@ -247,14 +324,9 @@ fn giKeepLight(px: vec2i, depth: f32) -> GiKept {
   }
   let hit = giUnpackHit(resolved.a);
   var reflected = history.specular.rgb;
-  // A traced reflection moves with its virtual image (the hit's distance behind the surface), not the surface.
+  // A traced reflection moves with its virtual image, not the surface.
   if (history.stands && hit.x > 0.0) {
-    let mirrored = giPreviousPixel(world + normalize(world - view.eye) * hit.x);
-    if (mirrored.z > 0.5) {
-      // (the texture may be larger than the view: no texel past the view's last is read)
-      let at = clamp(mirrored.xy, vec2f(0.5), view.size - vec2f(0.5));
-      reflected = textureSampleLevel(historySpecularTex, skySampler, at / vec2f(textureDimensions(historySpecularTex)), 0.0).rgb;
-    }
+    reflected = giReflectedBefore(px, depth, world, prev, c.w, hit.x, reflected);
   }
   let r = giBlendReflection(px, depth, resolved.rgb, hit.y, reflected, specularFrames, history.state.y, maxFrames, !reference);
   out.specular = vec4f(r.light, r.frames);

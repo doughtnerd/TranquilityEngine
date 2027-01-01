@@ -1983,6 +1983,12 @@ fn giReflectionFrames(frames: f32, maxFrames: f32, coverage: f32, distance: f32)
   var most: f32 = 1.0 + (maxFrames - 1.0) * (1.0 - clamp(distance, 0.0, 1.0));
   return max(min(frames + coverage, most), max(coverage, 1e-3));
 }
+fn giCurvature(normalStep: vec3f, positionStep: vec3f) -> f32 {
+  return dot(normalStep, positionStep) / max(dot(positionStep, positionStep), 1e-12);
+}
+fn giImageDistance(distance: f32, curvature: f32, cosine: f32) -> f32 {
+  return distance / (1.0 + 2.0 * distance * max(curvature, 0.0) / max(cosine, 0.1));
+}
 fn giNoiseStep(noise: f32, mean: vec3f, history: vec3f, share: f32) -> f32 {
   var d: vec3f = mean - giToYCoCg(history);
   return sqrt((1.0 - share) * (noise * noise + share * dot(d, d)));
@@ -3034,6 +3040,59 @@ fn giHistoryAt(prev: vec2f, expected: f32) -> GiHistory {
   }
   return GiHistory(diffuse / kept, specular / kept, state / kept, true);
 }
+fn giBulge(px: vec2i, depth: f32, world: vec3f, normal: vec3f, way: vec2f) -> f32 {
+  let along = vec2i(round(way / max(length(way), 1e-6) * 2.0));
+  var points = array<vec3f, 2>(world, world);
+  var normals = array<vec3f, 2>(normal, normal);
+  for (var k = 0; k < 2; k++) {
+    let q = px + along * (k * 2 - 1);
+    if (any(q < vec2i(0)) || any(q >= vec2i(view.size))) {
+      continue;
+    }
+    let d = textureLoad(depthTex, giImageTexel(q), 0).r;
+    if (giIsSkyDepth(d) || !giHistoryStands(depth, d)) {
+      continue;
+    }
+    points[k] = giToWorld(giPixelPosition(vec2f(q), d));
+    normals[k] = giNormalToWorld(textureLoad(normalTex, giImageTexel(q), 0).xyz);
+  }
+  return giCurvature(normals[1] - normals[0], points[1] - points[0]);
+}
+fn giSpecularAt(prev: vec2f, expected: f32, other: vec3f) -> vec3f {
+  let at = prev - vec2f(0.5);
+  let f = at - floor(at);
+  var sum = vec3f(0.0);
+  var kept = 0.0;
+  for (var k = 0u; k < 4u; k++) {
+    let o = vec2u(k & 1u, k >> 1u);
+    let q = vec2i(floor(at)) + vec2i(o);
+    if (any(q < vec2i(0)) || any(q >= vec2i(view.size)) || !giHistoryStands(expected, textureLoad(historyDiffuseTex, q, 0).a)) {
+      continue;
+    }
+    let share = select(1.0 - f.x, f.x, o.x == 1u) * select(1.0 - f.y, f.y, o.y == 1u);
+    sum += textureLoad(historySpecularTex, q, 0).rgb * share;
+    kept += share;
+  }
+  return select(other, sum / max(kept, 1e-6), kept >= 0.01);
+}
+fn giReflectedBefore(px: vec2i, depth: f32, world: vec3f, prev: vec2f, before: f32, distance: f32, other: vec3f) -> vec3f {
+  let ray = normalize(world - view.eye);
+  let flat = giPreviousPixel(world + ray * distance);
+  if (flat.z <= 0.5) {
+    return other;
+  }
+  let normal = giNormalToWorld(textureLoad(normalTex, giImageTexel(px), 0).xyz);
+  let bulge = giBulge(px, depth, world, normal, flat.xy - prev);
+  let image = giPreviousPixel(world + ray * giImageDistance(distance, bulge, -dot(ray, normal)));
+  if (image.z <= 0.5) {
+    return other;
+  }
+  let viewNormal = textureLoad(normalTex, giImageTexel(px), 0).xyz;
+  let here = dot(viewNormal, giPixelPosition(vec2f(px), 1.0));
+  let there = dot(viewNormal, giPixelPosition(vec2f(px) + image.xy - prev, 1.0));
+  let steeper = select(1.0, clamp(here / there, 0.5, 2.0), here * there > 0.0);
+  return giSpecularAt(image.xy, before * steeper, other);
+}
 struct GiReflection {
   light: vec3f,
   frames: f32,
@@ -3118,11 +3177,7 @@ fn giKeepLight(px: vec2i, depth: f32) -> GiKept {
   let hit = giUnpackHit(resolved.a);
   var reflected = history.specular.rgb;
   if (history.stands && hit.x > 0.0) {
-    let mirrored = giPreviousPixel(world + normalize(world - view.eye) * hit.x);
-    if (mirrored.z > 0.5) {
-      let at = clamp(mirrored.xy, vec2f(0.5), view.size - vec2f(0.5));
-      reflected = textureSampleLevel(historySpecularTex, skySampler, at / vec2f(textureDimensions(historySpecularTex)), 0.0).rgb;
-    }
+    reflected = giReflectedBefore(px, depth, world, prev, c.w, hit.x, reflected);
   }
   let r = giBlendReflection(px, depth, resolved.rgb, hit.y, reflected, specularFrames, history.state.y, maxFrames, !reference);
   out.specular = vec4f(r.light, r.frames);
