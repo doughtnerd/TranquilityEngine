@@ -2,7 +2,7 @@
 // asks of the many lights what it is for: the lights each 16th pixel's surface point has, by the committed scene.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { FIXTURE_DIR, INSIDE, LOOP, TIER, differences, files, layoutProblems, materials } from "./manylights3d.mjs";
+import { FIXTURE_DIR, INSIDE, LOOP, PAGES, TIER, differences, files, layoutProblems, materials } from "./manylights3d.mjs";
 import { FIXTURES } from "./index.mjs";
 import { STATIONS, add, engine, engineProblems, inShadow, irradiance, luminance, pixels, radiance, readScene, scale, trace } from "./lighting.mjs";
 
@@ -20,14 +20,15 @@ test("manylights3d: the committed files are the script's, its layout holds and t
   assert.deepEqual(await engineProblems(FIXTURE_DIR), []);
 });
 
-test("manylights3d: 64 lights, each one the pass's, on a tier that has it; the other tier differs in that alone", () => {
+test("manylights3d: 64 lights, each one the pass's, on a tier that has it; the others differ in one thing each", () => {
   assert.equal(scene.lights.length, 64);
   assert.deepEqual(scene.lights.filter((l) => !holdsLight({ type: l.type, enabled: true, cullingMask: l.cullingMask ?? -1, bakeMode: l.bakeMode ?? "realtime", lightmapsActive: false })).map((l) => l.name), []);
   const level = (t) => manyLightsLevel({ quality: t.manyLights, antialias: t.antialias, webgpu: true, eligibleCamera: true });
   assert.deepEqual([level(TIER), level(LOOP)], ["medium", null]);
   assert.deepEqual({ ...LOOP, name: TIER.name, manyLights: TIER.manyLights }, { ...TIER });
+  assert.deepEqual([TIER.virtualShadows, { ...PAGES, name: TIER.name }], [false, { ...TIER, virtualShadows: true }]);
   assert.equal(FIXTURES.manylights3d.tier, TIER.name);
-  assert.deepEqual(JSON.parse(files().get("project.json")).graphics.tiers.map((t) => t.name), [TIER.name, LOOP.name]);
+  assert.deepEqual(JSON.parse(files().get("project.json")).graphics.tiers.map((t) => t.name), [TIER.name, LOOP.name, PAGES.name]);
   for (const r of FIXTURES.manylights3d.kind.idle.require) assert.equal(r.tier, TIER.name, r.key);
   assert.equal(FIXTURES.manylights3d.kind.idle.require[0].value, scene.lights.length);
 });

@@ -19,6 +19,7 @@ node tools/render-core-frame/run.mjs --project manylights3d --tier EveryLight   
 |---|---|
 | `ManyLights` (the fixture's default) | `manyLights` medium with TAA, medium shadow maps, volumetric fog blended over frames |
 | `EveryLight` | the same without the pass: every light in the colour pass's loop |
+| `ManyLightsPages` | `ManyLights` with virtual shadow maps, which the pass's rays read: **the ball, the block and the post must have a shadow each** (K133: they had none, and no test without a GPU could say so) |
 
 **What it must print** on `ManyLights`, on both renderers: `frame.sampledLights` 64 and `frame.lightGridIndices` above 0
 (`Graphics.frameStats`); the run waits for both, so a wait to its bound means that the pass did not run. On the core's side no line
@@ -45,7 +46,7 @@ No Environment light. The tier `ManyLights` has shadow maps for the ceiling's sp
 
 ## What the tests prove
 
-Every light is one that the pass's table takes, and the two tiers differ in the pass alone. Over 60% of the wall's pixels have more
+Every light is one that the pass's table takes, and the tiers differ from the first in one thing each. Over 60% of the wall's pixels have more
 than four lights; under 5% of the frame is burnt out and over half of it is lit; the ceiling's lights lay shadows on the
 floor, and the ball and the glass have light.
 

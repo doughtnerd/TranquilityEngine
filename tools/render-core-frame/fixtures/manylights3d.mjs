@@ -16,6 +16,8 @@ export const FIXTURE_DIR = fileURLToPath(new URL("manylights3d/", import.meta.ur
 export const TIER = tier("ManyLights", { ambientOcclusion: "off", ssr: "off", ssgi: "off", antialias: "taa", shadows: "medium", volumetricFog: "medium", manyLights: "medium" });
 /** The same without the pass: each light in the colour pass's own loop, so its picture is what the sampled one tends to. */
 export const LOOP = tier("EveryLight", { ...TIER, manyLights: "off" });
+/** With the pass, whose rays read the virtual shadow maps of the ceiling's lamps (K120, K133). */
+export const PAGES = tier("ManyLightsPages", { ...TIER, virtualShadows: true });
 
 /** The camera, inside the room. */
 export const INSIDE = Object.freeze({ ...CAMERA, position: [0, 1.8, -4.4], pitch: 4 });
@@ -55,7 +57,7 @@ export const materials = Object.freeze({
 
 const project = () => {
   const p = projectFile("many lights", TIER);
-  p.graphics.tiers.push({ ...LOOP });
+  p.graphics.tiers.push({ ...LOOP }, { ...PAGES });
   return p;
 };
 
