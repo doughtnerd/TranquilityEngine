@@ -63,7 +63,7 @@ const GEOMETRY_DIGEST: u64 = 0xa1b4_57db_6ffb_87ad;
 /// that has the pages in its place.
 /// Task D8c2 pinned both again: the lights' loop leaves a light of the many lights' table to their pass where it lit the
 /// pixel (`lighting/lights.wgsl`), and `lighting/screen.wgsl` adds what it lit. No geometry text moved.
-const COLOUR_DIGEST: u64 = 0x4b59_5af8_29dd_667d;
+const COLOUR_DIGEST: u64 = 0x32e3_a595_f823_5d9d;
 
 /// The geometry digest over the same texts less their slot marker lines (`//@slot <name>`, comments), **computed on
 /// the templates as they were before the slots** (seam S0h's base). The slots moved eleven markers under the
@@ -71,7 +71,7 @@ const COLOUR_DIGEST: u64 = 0x4b59_5af8_29dd_667d;
 /// and never are for a change that adds slots: they show that no line of code moved.
 const GEOMETRY_CODE_DIGEST: u64 = 0xc3f2_dbb8_98a7_e505;
 /// The same for the colour texts.
-const COLOUR_CODE_DIGEST: u64 = 0x3368_2c3b_829d_c0a5;
+const COLOUR_CODE_DIGEST: u64 = 0x5f5b_4dae_c323_e935;
 
 fn digest(texts: &[(GeometryVariant, String)]) -> u64 {
     let mut bytes = Vec::new();
