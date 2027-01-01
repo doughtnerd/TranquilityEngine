@@ -233,9 +233,9 @@ fn a_persistent_buffer_keeps_its_buffer_and_a_new_device_makes_it_again() {
     };
     host.frame(&mut device, setup);
     let cache = host.graph.buffer("cache").unwrap();
-    assert_eq!(
-        device.buffer(cache.id).unwrap().usage,
-        buffer_usage::COPY_DST
+    assert_ne!(
+        device.buffer(cache.id).unwrap().usage & buffer_usage::COPY_DST,
+        0
     );
     assert!(!host.graph.history_valid("cache"));
     host.frame(&mut device, setup);
@@ -254,6 +254,37 @@ fn a_persistent_buffer_keeps_its_buffer_and_a_new_device_makes_it_again() {
         !host.graph.history_valid("cache"),
         "nothing to read on a new device"
     );
+}
+
+/// An object's uses are fixed when it is made: what a later frame's pass does with a persistent one must not make it
+/// anew, empty, under the pass that fills it.
+#[test]
+fn a_persistent_buffer_read_another_way_by_a_pass_that_joins_later_keeps_its_buffer() {
+    let mut host = Host::new(64, 64);
+    let mut device = NullDevice::new();
+    let fill = |graph: &mut GraphState| {
+        graph
+            .add_pass("fill")
+            .work(PassWork::Compute)
+            .create_buffer("kept", BufferDecl::new(64).persistent())
+            .storage_write("kept");
+    };
+    host.frame(&mut device, fill);
+    let kept = host.graph.buffer("kept").unwrap();
+    let joining = [
+        (Access::Readback, PassWork::Compute),
+        (Access::Indirect, PassWork::Compute),
+        (Access::StorageRead, PassWork::Compute),
+    ];
+    for (joins, work) in joining {
+        host.frame(&mut device, |graph: &mut GraphState| {
+            fill(graph);
+            graph.add_pass("joins").work(work).access("kept", joins);
+        });
+        assert_eq!(host.graph.buffer("kept"), Some(kept), "{joins:?}");
+        assert!(host.graph.history_valid("kept"), "{joins:?}");
+    }
+    assert_eq!(buffers_made(&device), 1);
 }
 
 #[test]

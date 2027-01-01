@@ -6138,7 +6138,10 @@ field's merge; the virtual maps run anywhere.
 
 **What a new object holds.** A persistent buffer's words (`Start`) are written before its first use and again when it is made
 again (a new device, another size, a frame without it). `is_new` says so until the first work ran on it; `has_before` says
-whether the frame before's half of a history resource holds its work.
+whether the frame before's half of a history resource holds its work. The buffers a spec starts are one state (a list
+of what is free, a table of what is taken): when one is new all start again, and `is_new` is true of each. A persistent object is made
+for more uses than its first frame has (`KEPT_BUFFER_USES`, `KEPT_TEXTURE_USES`), or a pass that joins later would have it made anew,
+empty (K125).
 
 **Room.** The pools hold 224 buffers, 344 textures and 480 bind groups without growing, and the graph 512 resources and
 2,048 accesses: what the frame had, and what `kernels::room(4)` counts from the generated tables. `lighting/room.rs` holds

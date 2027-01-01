@@ -38,6 +38,9 @@ pub const MASKS: [&str; 2] = ["vsm.mask", "vsm.local_mask"];
 /// The textures the pages are drawn into.
 pub const POOLS: [&str; 2] = ["vsm.static_pool", "vsm.composite_pool"];
 
+/// The depth bounds of the still pages.
+pub const STILL_BOUNDS: &str = "vsm.static_min_max";
+
 /// Where a slot of `vsm.project` holds how many pages wide the two pools are (`project.ts`' `staticColumns`,
 /// `compositeColumns`): all that [`min_max`] reads of it.
 pub const POOL_COLUMNS_AT: u64 = 36 * 4;
@@ -294,7 +297,7 @@ pub const BOUNDS: u8 = 0;
 pub const PROJECT_VIEW: u8 = 1;
 
 const fn min_max_creates(tier: &'static Tier) -> [Create; 3] {
-    let mut out = creates(tier, [PROJECT, "vsm.static_min_max", "vsm.composite_min_max"]);
+    let mut out = creates(tier, [PROJECT, STILL_BOUNDS, "vsm.composite_min_max"]);
     // a slot a repetition: the bounds', then a view's each
     out[0].made = Made::Buffer(BufferDecl::new((PARAM_SLOTS * super::masks::STRIDE) as u64).persistent());
     out

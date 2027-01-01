@@ -488,7 +488,7 @@ impl VirtualShadows {
             origin: frame.frame.settings.render_origin,
             shadow_distance: f64::from(frame.frame.settings.shadow_distance),
             casters: &self.casters.casters,
-            missed: !new && !self.ran_before,
+            missed: !new && !(self.ran_before && drawn_kept(frame.graph)),
             kept,
             wide: frame.frame.served.wide(),
         });
@@ -609,6 +609,13 @@ fn details_cast(frame: &FrameContext) -> bool {
     // SAFETY: as `see`'s.
     let flags = unsafe { table.column(TerrainDetail::flags) };
     flags.iter().take(rows).skip(1).any(|&flags| flags & CASTING == CASTING)
+}
+
+/// Whether what was drawn of the pages and worked out from it is what the page table counts on: a frame that did not
+/// declare them gave them back, and the next one's hold zeros, which read as all shadow.
+fn drawn_kept(graph: &GraphState) -> bool {
+    let kept = |name: &str| graph.buffer(name).is_none() && graph.texture(name).is_none() || graph.history_valid(name);
+    [chains::POOLS[0], chains::STILL_BOUNDS].into_iter().all(kept)
 }
 
 /// Whether the views of the graph's view `view` have masks this frame.

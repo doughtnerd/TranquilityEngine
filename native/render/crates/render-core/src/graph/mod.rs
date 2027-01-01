@@ -53,7 +53,9 @@
 //! textures swapped each frame; a read before the frame's first write (and the first writer's own read) sees what
 //! the frame before wrote, so TAA declares `.create(h, decl.history()).sample(h).colour(h, Clear, true)` and reads
 //! last frame's while drawing this frame's. [`TextureDecl::persistent`]: one texture whose contents survive; it may
-//! be loaded or read before the frame writes it. [`GraphState::history_valid`] says whether there is anything to
+//! be loaded or read before the frame writes it. It is made for more than its first frame does with it
+//! (`compile.rs`, `KEPT_BUFFER_USES`, `KEPT_TEXTURE_USES`), so that a pass that joins later and reads it another way
+//! finds what it holds. [`GraphState::history_valid`] says whether there is anything to
 //! read (not on the first frame, after a resize, a new device, or a frame that did not write it);
 //! [`GraphState::previous`] is the texture such a read sees.
 //!

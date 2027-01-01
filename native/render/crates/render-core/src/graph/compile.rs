@@ -160,6 +160,14 @@ fn object_fits(held: &Object, buffer: Option<&BufferSpec>, texture: &TextureSpec
     }
 }
 
+/// What a persistent buffer is made for beside what its first frame does with it. An object's uses are fixed when it is
+/// made, so a pass that joins in a later frame and reads it another way (copies it, draws by it) would have it made anew,
+/// empty, under the passes that count on what it holds.
+const KEPT_BUFFER_USES: u32 =
+    buffer_usage::STORAGE | buffer_usage::INDIRECT | buffer_usage::COPY_SRC | buffer_usage::COPY_DST;
+/// The same of a persistent texture, whose every format can be read and copied.
+const KEPT_TEXTURE_USES: u32 = texture_usage::TEXTURE_BINDING | texture_usage::COPY_SRC;
+
 /// Not a resource or pass index.
 const NONE: u16 = u16::MAX;
 
@@ -230,7 +238,11 @@ impl GraphState {
             if resource.buffer.is_some() && buffer.size == 0 {
                 return Err(fail(GraphErrorKind::BadDescription));
             }
-            self.buffer_specs.push(buffer);
+            let kept = resource.lifetime() == Lifetime::Persistent;
+            self.buffer_specs.push(BufferSpec {
+                usage: buffer.usage | if kept && resource.buffer.is_some() { KEPT_BUFFER_USES } else { 0 },
+                ..buffer
+            });
             let [width, height] = self.extent(decl.size, resource.view).map_err(fail)?;
             self.specs.push(TextureSpec {
                 width,
@@ -240,7 +252,7 @@ impl GraphState {
                 samples: decl.samples,
                 dimension: decl.dimension,
                 format: decl.format,
-                usage: decl.usage,
+                usage: decl.usage | if kept && resource.buffer.is_none() { KEPT_TEXTURE_USES } else { 0 },
             });
             self.written.push(NONE);
         }

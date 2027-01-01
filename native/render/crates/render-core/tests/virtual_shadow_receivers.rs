@@ -345,6 +345,38 @@ fn the_pages_drawn_before_their_bounds_could_be_are_drawn_again() {
     panic!("the bounds were never worked out");
 }
 
+/// The passes that read the pages join frames after the first pages were drawn. What the pages are is kept in several
+/// objects that count on one another (the table says which pages are taken, the list which are free): one made anew alone
+/// hands a page that is taken to another place too, which then shows the first one's shadow.
+#[test]
+fn nothing_the_pages_are_kept_in_is_made_again_when_their_readers_join() {
+    let mut world = World::bare(&[WHOLE]);
+    world.ask(1);
+    let mut log = world.end();
+    let mut made = HashMap::<String, usize>::new();
+    let mut without = 0;
+    for _ in 0..WARM {
+        for record in log.made.iter().filter(|made| matches!(made.kind, MadeKind::Buffer | MadeKind::Texture)) {
+            let name = record.label.rsplit('/').find(|part| *part != "none").unwrap_or(&record.label);
+            if name.starts_with("vsm.") {
+                *made.entry(name.to_string()).or_default() += 1;
+            }
+        }
+        if world.reads(&log) {
+            break;
+        }
+        without += usize::from(has(&log, PAGES));
+        log = world.frame();
+    }
+    assert!(world.reads(&log) && without > 0, "pages were drawn before anything read them");
+    for name in ["vsm.page_table", "vsm.physical", "vsm.lists", "vsm.static_pool", "vsm.static_min_max"] {
+        assert_eq!(made.get(name), Some(&1), "{name}");
+    }
+    // (the masks live for a frame)
+    let twice: Vec<_> = made.iter().filter(|(name, &times)| times > 1 && !name.ends_with("mask")).collect();
+    assert!(twice.is_empty(), "{twice:?}");
+}
+
 /// The same draws with and without the record until the lights change over, whatever the record asks for.
 #[test]
 fn a_device_that_lacks_what_a_kernel_needs_keeps_every_lights_own_map() {

@@ -2946,3 +2946,10 @@ their own entries above.
   - `graphdecals3d`: K83's row. `decals3d`: 2.1 levels, 3.8 % over 8; the core's two frames are equal.
   - With the kernels fetched, `clustershadows3d` 1.13 and 1.22 levels (0.2 and 0.6 % over 8) and `shadows3d` 1.30 (1.1 %), as with them linked.
   - Not run yet: an orthographic camera with a graph's decal, the compile times of `colour` and `scatter`.
+- **K125: false shadow squares on open ground while the camera moves (2027-01-01), seen by the owner.** The cause and the fix are in the
+  register. What it teaches:
+  - Every capture so far had a still camera, and the fault needs pages asked for after the first seconds. The pages' checks on the laptop
+    move the camera from now on (`clusters-fly`, `terrain-far`), and their pictures are looked at. `arrive.mjs` counts it: a view played
+    to its end against the same place without the way to it. It has not run on a GPU yet.
+  - The ridge of `clusters-fly` looks faceted in both renderers: its model has no normals of its own. The second shadow beside the right
+    ball of `cluster-shadow` is that of a third ball, `ball-unseen`, hung out of view. The owner asked about both; both are as they should be.
