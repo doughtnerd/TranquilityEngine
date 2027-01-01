@@ -88,6 +88,7 @@ impl Lay {
         }
         let key = keys::key(Pass::GlobalIllumination, FIRST_KEY + self.generation);
         self.slot = key.map(|key| pipelines.request_on(key, NO_SLOT, self.epoch));
+        key.into_iter().for_each(|key| pipelines.defer(key, true));
         self.slot.is_some_and(|slot| pipelines.state(slot) == Some(KeyState::Ready))
     }
 
@@ -105,7 +106,7 @@ impl Lay {
         self.idle();
         views.lit().for_each(|view| self.pictures[view.slot] = pictures(view));
         for set in (0..=targets.count()).filter(|set| views.sets >> set & 1 != 0) {
-            let (kind, size) = (PassKind::GiReflections, size_of(targets, set));
+            let (kind, size) = (PassKind::Volumetric, size_of(targets, set));
             let mut pass = light_pass(graph, frame, PASS_NAME, kind, LightLayer::IndirectDiffuse, set, size);
             pass.work(PassWork::Fullscreen);
             also_light(&mut pass, frame, LightLayer::IndirectSpecular);

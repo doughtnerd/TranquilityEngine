@@ -27,11 +27,13 @@
 //!
 //! **It follows the field.** What a voxel's faces are of is found as its brick merges, so a merge nobody followed leaves
 //! them wrong: where the module begins over a field that has run, or misses a merge, it has every brick merged again
-//! ([`DistanceField::merge_anew`]), once.
+//! ([`Told::anew`]), once.
 //!
 //! A World whose tier has it off declares nothing and is told nothing. Light is in the core's units and not exposed, in
 //! and out. In a frame where nothing moves it writes its schedule and the parameters that hold the frame's number, and
 //! nothing else.
+//!
+//! The picture waits for none of its pipelines: they are made once no other is waited for.
 //!
 //! **The key** (`keys::Pass::GlobalIllumination`'s range): the kernels' numbers in [`chains`], then [`lay`]'s.
 
@@ -53,7 +55,7 @@ use render_device::{
 };
 
 use super::distance_field::clipmap::CLIPMAPS;
-use super::distance_field::{DistanceField, Merge};
+use super::distance_field::{Merge, Told};
 use super::kinds::{Run, Setup};
 use super::lighting::{self, LightingState, Sent};
 use super::kinds::screen_pass::{block, BLOCK_WORDS};
@@ -331,7 +333,6 @@ impl GlobalIllumination {
 /// Allocates nothing unless the field's table grew.
 pub(super) fn setup(
     state: &mut GlobalIllumination,
-    field: Option<&mut DistanceField>,
     lights: &LightingState,
     sky: Option<&lighting::Sky>,
     targets: &OwnTargets,
@@ -343,14 +344,14 @@ pub(super) fn setup(
         Some(_) => state.views.plan(setup.frame, setup.graph, targets),
         None => state.views.clear(),
     }
-    let merge = field.as_ref().and_then(|field| field.merge());
-    if let (Some(eye), Some(field), Some(merge)) = (state.eye, field, merge) {
+    let field = setup.frame.field.get();
+    if let (Some(eye), Some(merge)) = (state.eye, field.merge) {
         let sky = sky.filter(|sky| sky.light.turn[2] > 0.0);
         let cube = sky.map(|sky| sky.cube).or(state.no_sky.map(|(_, cube)| (cube.view, cube.generation)));
-        let textures = textures(field, cube);
+        let textures = textures(&field, cube);
         let whole = state.take_rows(lights, setup.frame);
         if whole {
-            state.plan_world(eye, Plan { merge, before: field.merges() }, sky, &textures, &rules, setup);
+            state.plan_world(eye, Plan { merge, before: field.merges }, sky, &textures, &rules, setup);
         }
         let any = state.views.lit().next().is_some();
         if let (Some(gather), Some(_), true) = (rules.gather, state.plan, any) {
@@ -370,9 +371,9 @@ pub(super) fn setup(
 }
 
 /// The textures the kernels are given: the pages of the field's atlas, and the sky.
-fn textures(field: &DistanceField, cube: Option<(render_device::TextureViewId, u32)>) -> [GivenTexture; GIVEN_TEXTURES_MOST] {
+fn textures(field: &Told, cube: Option<(render_device::TextureViewId, u32)>) -> [GivenTexture; GIVEN_TEXTURES_MOST] {
     let mut out = [GivenTexture::default(); GIVEN_TEXTURES_MOST];
-    for (out, page) in out.iter_mut().zip(field.pages()) {
+    for (out, page) in out.iter_mut().zip(field.pages) {
         *out = page;
     }
     if let Some((view, generation)) = cube {
@@ -438,6 +439,7 @@ impl GlobalIllumination {
         if self.of_world.setup(&chains::world(Some(&creates)), setup, &args) != Status::Ok {
             return;
         }
+        chains::defer(&chains::WORLD, setup.pipelines);
         (self.plan, self.creates) = (Some(plan), Some(creates));
         if setup.graph.created(names::IRRADIANCE_VOLUME) {
             let mut pass = setup.graph.add_pass("giVolumes");
@@ -467,6 +469,7 @@ impl GlobalIllumination {
         let links = chains::links(repeats, STEPS, &mut links);
         let args = ChainArgs { links, ..args(repeats, &of[..count], textures) };
         self.of_views.setup(&chains::view(self.creates.as_ref()), setup, &args);
+        chains::defer(&chains::OF_VIEW, setup.pipelines);
     }
 }
 
@@ -514,20 +517,19 @@ pub(super) fn setup_keep(state: &mut GlobalIllumination, setup: &mut Setup<'_>) 
     let links = chains::links(&repeats[..count], LEVELS, &mut links);
     let args = ChainArgs { links, ..args(&repeats[..count], &[], &[]) };
     state.of_colour.setup(&chains::keep(), setup, &args);
+    chains::defer(&chains::COLOURS, setup.pipelines);
 }
 
-/// Performs the passes of `run` that are the module's, [`setup_keep`]'s apart. `field`: the World's, which the field's
-/// own pass has merged by now.
+/// Performs the passes of `run` that are the module's, [`setup_keep`]'s apart: the field's own pass has merged by now.
 pub(super) fn execute<D: Device>(
     state: &mut GlobalIllumination,
-    field: Option<&mut DistanceField>,
     run: &Run<'_>,
     frame: &mut CoreFrame<'_, D>,
 ) -> Status {
     if state.rules.is_none() {
         return Status::Ok;
     }
-    let status = state.light_world(field, run, frame);
+    let status = state.light_world(run, frame);
     if status != Status::Ok {
         return status;
     }
@@ -572,7 +574,6 @@ pub(super) fn execute_keep<D: Device>(
 impl GlobalIllumination {
     fn light_world<D: Device>(
         &mut self,
-        field: Option<&mut DistanceField>,
         run: &Run<'_>,
         frame: &mut CoreFrame<'_, D>,
     ) -> Status {
@@ -585,11 +586,11 @@ impl GlobalIllumination {
         let (Some(plan), true) = (self.plan, run.has(self.of_world.pass())) else {
             return Status::Ok;
         };
-        let Some(field) = field.filter(|field| field.merges() == plan.merge.ran) else {
+        if frame.frame.field.get().merges != plan.merge.ran {
             // the field is not as it was planned: nothing of this plan holds
             self.begin = true;
             return self.of_world.prepare(&chain, run, frame);
-        };
+        }
         if self.of_world.is_new(frame.graph, chains::SURFACE, 0) {
             (self.followed, self.begin) = (None, true);
             self.published = None;
@@ -610,7 +611,7 @@ impl GlobalIllumination {
             self.begin &= !plan.merge.whole;
         } else {
             // it saw nothing of what merged until now
-            field.merge_anew();
+            frame.frame.field.get_mut().anew = true;
             self.begin = true;
         }
         self.followed = Some(plan.merge.ran);

@@ -19,8 +19,8 @@ use global_illumination_host as gi;
 use gi::{Told, BEGUN, GATHER, HIGH, KEEP, LAY, LOW, MEDIUM, WORLD};
 use kinds_host::{Scene, COLOUR, GEOMETRY};
 use many_lights_host::{view, Lit, LIGHTS};
-use render_abi::tables::{area_shape, fog_flags, light_kind, tier_flags};
-use render_abi::{GlobalIllumination, Light, View};
+use render_abi::tables::{area_shape, fog_flags, light_flags, light_kind, many_lights, material_flags, tier_flags};
+use render_abi::{AmbientOcclusion, GlobalIllumination, Light, View, WireRecord};
 use render_core::kernels::gi::layout::{gi_light, gi_light_kind, gi_params, gi_view, GI_SCHEDULE_ENTERED};
 use render_core::Status;
 use render_device::ColorLoad;
@@ -105,6 +105,67 @@ fn a_tier_runs_what_it_is_for() {
     let frame = gi::warm(&mut lit);
     let without: Vec<_> = STEADY.into_iter().filter(|name| !name.starts_with("reflection")).collect();
     assert_eq!((kernels(&lit, &frame, GATHER), gi::laid(&frame)), (without, 1));
+}
+
+/// The many lights, the ambient occlusion and the contact shadows have layers of the one texture: whichever of them a frame
+/// has too, it is drawn, and the gathered light is in its own two.
+#[test]
+fn the_gathered_light_is_laid_beside_every_other_term_of_the_screen() {
+    for others in 0..8 {
+        let has = |other: u32| others >> other & 1 != 0;
+        let mut lit = gi::lit(MEDIUM, &[WHOLE]);
+        let settings = &mut lit.world.scene.host.settings;
+        if has(0) {
+            settings.tier_flags |= tier_flags::MANY_LIGHTS;
+            settings.many_lights = many_lights::MEDIUM;
+        }
+        if has(1) {
+            let asks = AmbientOcclusion { intensity: 2.0, radius: 1.0, ratio: 0.5, samples: 32, ..AmbientOcclusion::default() };
+            let records = &mut lit.world.scene.host.records;
+            records.resize(records.len().next_multiple_of(8), 0);
+            records.extend(asks.encode());
+        }
+        if has(2) {
+            lit.world.scene.host.settings.tier_flags |= tier_flags::CONTACT_SHADOWS;
+            let sun = light_flags::LIVE | light_flags::ENABLED | light_flags::MAIN | light_flags::CONTACT_SHADOWS;
+            lit.world.write(LIGHTS, Light::flags.index(), 1, sun);
+            lit.world.write(LIGHTS, Light::contact_shadow_length.index(), 1, 0.3f32);
+        }
+        lit.begin();
+        let frame = gi::warm(&mut lit);
+        assert_eq!(frame.order(&[GATHER, LAY, COLOUR]), [GATHER, LAY, COLOUR], "{others:03b}");
+        // (the occlusion and the contact shadows have a layer each before it, the many lights two)
+        let first = i32::from(has(1)) + i32::from(has(2)) + 2 * i32::from(has(0));
+        assert_eq!((gi::laid(&frame), gi::layers(&lit, &frame, 1)), (1, vec![[first, first + 1]]), "{others:03b}");
+    }
+}
+
+/// The picture does not wait for its kernels, of which there are more than twenty: a surface first seen while they are made
+/// is drawn in the frame it is drawn in without it.
+#[test]
+fn a_surface_is_drawn_before_its_kernels_are_made() {
+    let drawn = |mut lit: Lit| {
+        lit.end();
+        (0..8).for_each(|_| drop(lit.frame()));
+        // both its faces are seen from here on, by pipelines nothing had
+        lit.begin();
+        let material = lit.world.scene.made.material as usize;
+        lit.world.scene.material_flags(material, material_flags::CASTS | material_flags::DOUBLE_SIDED);
+        let mut frame = lit.end();
+        let label = |frame: &Frame| frame.log.made.iter().filter(|made| made.label.contains("/all/scene")).count();
+        let mut made = vec![label(&frame)];
+        for _ in 0..6 {
+            frame = lit.frame();
+            made.push(label(&frame));
+        }
+        made
+    };
+    let mut without = gi::lit(MEDIUM, &[WHOLE]);
+    without.world.scene.host.settings.tier_flags = 0;
+    without.begin();
+    let without = drawn(without);
+    assert!(without.iter().sum::<usize>() > 0);
+    assert_eq!(drawn(gi::lit(MEDIUM, &[WHOLE])), without);
 }
 
 /// Until every probe of the World was traced once nothing of it is read, and no lightmap either: the lights a lightmap

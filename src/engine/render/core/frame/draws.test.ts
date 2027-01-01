@@ -122,11 +122,12 @@ describe("the core frame's draws (F10)", () => {
     expect(got).toMatchObject(oneFrame(2));
     expect(got).toHaveLength(oneFrame(2).length);
     // one frame's, the third the surface drew; each pass's draws share its place: the colour pass's fill
-    // (the second pass: after the geometry pass, which draws nothing in a World with no meshes), the tone map's,
+    // (the third pass: after the geometry pass, which draws nothing in a World with no meshes, and the one that lays
+    // the light from everywhere, which has none of it yet), the tone map's,
     // then present's
     expect(new Set(got.map((d) => d.frame))).toEqual(new Set([3]));
     const tonemaps = tonemapDraws(2);
-    expect(got.map((d) => d.passIndex)).toEqual([...Array<number>(FILLS).fill(1), ...Array<number>(tonemaps).fill(2), 3, 3]);
+    expect(got.map((d) => d.passIndex)).toEqual([...Array<number>(FILLS).fill(2), ...Array<number>(tonemaps).fill(3), 4, 4]);
     // the cameras of one pass share its pipeline
     expect(new Set(got.map((d) => d.pipeline)).size).toBe(3);
     // the fill is the left camera's (the first by depth), in its rectangle

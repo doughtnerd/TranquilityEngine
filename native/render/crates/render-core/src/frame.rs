@@ -38,6 +38,7 @@
 //! again.
 
 use alloc::vec::Vec;
+use core::cell::Cell;
 
 use render_device::Device;
 
@@ -270,6 +271,8 @@ pub struct FrameContext {
     /// The lights whose shadows this frame reads of the virtual shadow maps' pages (task D8b3b): decided by [`plan`] after
     /// the lights stage, from what the last frame's drawing offered. They have no map in the shadow plan.
     pub served: passes::kinds::Served,
+    /// The World's distance field as the passes after its own find it, told and read while the frame is drawn.
+    pub field: Cell<passes::distance_field::Told>,
     /// The device the core was last given ([`device_attached`], or the device [`execute_frame`] last drew on;
     /// `Device::epoch`): the shadow plan lets its caches go on a new one, from the first frame planned after the attach.
     pub device_epoch: u32,
@@ -323,6 +326,7 @@ impl FrameContext {
             masks: SeamMasks::default(),
             shadow_plan: render_plan::shadows::ShadowPlanner::default(),
             served: passes::kinds::Served::default(),
+            field: Cell::default(),
             device_epoch: 0,
             clock,
             refused: false,

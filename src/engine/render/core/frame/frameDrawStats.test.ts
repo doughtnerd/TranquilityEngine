@@ -52,6 +52,7 @@ afterEach(() => {
   surface?.dispose();
   surface = null;
   Graphics._apply(tier);
+  Graphics.globalIllumination = true;
   Assets.clearSources();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -144,6 +145,7 @@ describe("the core frame's draw calls and triangles (task S1)", () => {
   it("draw the colour pass in the frame it is drawn in without the GPU's cull, whose kernels are made after the picture's pipelines; the cull begins once its kernels are made (task F25c)", async () => {
     const world = World.require();
     expect(Graphics.tier.occlusionBuffer).not.toBe("off");
+    Graphics.globalIllumination = false; // (its kernels are made with the cull's, and would be counted with them)
     scene(false);
     const stats = Graphics.frameStats;
     interface Frame {

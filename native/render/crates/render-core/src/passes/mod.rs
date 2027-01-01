@@ -614,7 +614,6 @@ pub fn execute_core_frame_with<D: Device, K: Kinds>(
                 );
                 global_illumination::setup(
                     &mut state.global_illumination,
-                    kinds.distance_field(),
                     &state.lighting,
                     lights.sky.as_ref(),
                     &targets,
@@ -762,7 +761,7 @@ pub fn execute_core_frame_with<D: Device, K: Kinds>(
                 Pass::Gbuffer => gbuffer::execute(gbuffer, scene, &run, &mut context),
                 // the lights' lists, then what reads them
                 Pass::Colour => match lighting::execute(lighting, &run, &mut context) {
-                    Status::Ok => match light_first(many_lights, global_illumination, kinds, &run, &mut context) {
+                    Status::Ok => match light_first(many_lights, global_illumination, &run, &mut context) {
                         Status::Ok => match froxels::execute(froxels, (lighting, many_lights), &run, &mut context) {
                             Status::Ok => match colour::execute(colour, lighting, scene, &run, &mut context) {
                                 // (the fog's: the views' blocks, and what it lays on a mirror's light)
@@ -810,15 +809,14 @@ pub fn execute_core_frame_with<D: Device, K: Kinds>(
 
 /// Performs the passes of `run` that light a view's pixels before its surfaces are drawn: the many lights', then the
 /// light from everywhere.
-fn light_first<D: Device, K: Kinds>(
+fn light_first<D: Device>(
     many: &mut many_lights::ManyLights,
     everywhere: &mut global_illumination::GlobalIllumination,
-    kinds: &mut K,
     run: &Run<'_>,
     frame: &mut CoreFrame<'_, D>,
 ) -> Status {
     match many_lights::execute(many, run, frame) {
-        Status::Ok => global_illumination::execute(everywhere, kinds.distance_field(), run, frame),
+        Status::Ok => global_illumination::execute(everywhere, run, frame),
         refused => refused,
     }
 }

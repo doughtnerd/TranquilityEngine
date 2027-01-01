@@ -225,6 +225,21 @@ pub struct Merge {
     pub whole: bool,
 }
 
+/// What the frame knows of the field (`FrameContext::field`): told by its `setup` and, once it merged, by its work;
+/// read by who keeps something for each brick beside it, in the passes after its own.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Told {
+    /// None where the frame has no field, or one of which nothing stands yet.
+    pub merge: Option<Merge>,
+    /// How many merges ran, of whatever field: [`Merge::ran`] once the frame's did.
+    pub merges: u32,
+    /// The atlas' pages as a kernel reads them, one texture of nothing for each that is not made.
+    pub pages: [GivenTexture; layout::MAX_ATLAS_PAGES as usize],
+    /// Asks the field to merge every brick again from the next frame on, as on a cut: for a reader that saw none of them
+    /// merge.
+    pub anew: bool,
+}
+
 /// The kind.
 #[derive(Debug, Default)]
 pub struct DistanceField {
@@ -248,9 +263,8 @@ pub struct DistanceField {
     sent: bool,
     /// The clipmaps as the last merge that ran left them.
     shown: [Clipmap; CLIPMAPS],
-    /// The merges that ran, whatever field they were of; and that every brick is to merge anew.
+    /// The merges that ran, whatever field they were of.
     merges: u32,
-    anew: bool,
     /// Room of the bricks' and the pairs' buffers.
     room: [u32; 2],
 
@@ -324,9 +338,8 @@ impl DistanceField {
         self.rules.is_some() && quiet && (0..CLIPMAPS).all(whole)
     }
 
-    /// What this frame's merge does, from the field's `setup` on; none where the frame has no field, or one of which
-    /// nothing stands yet.
-    pub fn merge(&self) -> Option<Merge> {
+    /// What this frame's merge does, from the field's `setup` on.
+    fn merge(&self) -> Option<Merge> {
         self.rules?;
         let merges = self.planned && !self.heights.restoring();
         let clipmaps = if merges { self.schedule.clipmaps() } else { &self.shown };
@@ -338,19 +351,7 @@ impl DistanceField {
         })
     }
 
-    /// How many merges ran, of whatever field: [`Merge::ran`] once the frame's did.
-    pub fn merges(&self) -> u32 {
-        self.merges
-    }
-
-    /// Merges every brick again from the next frame on, as on a cut: for one that keeps something for each brick and
-    /// saw none of them merge.
-    pub fn merge_anew(&mut self) {
-        self.anew = true;
-    }
-
-    /// The atlas' pages as a kernel reads them, one texture of nothing for each that is not made.
-    pub fn pages(&self) -> [GivenTexture; layout::MAX_ATLAS_PAGES as usize] {
+    fn pages(&self) -> [GivenTexture; layout::MAX_ATLAS_PAGES as usize] {
         self.pages.map(|page| {
             let page = page.or(self.no_page);
             page.map_or(GivenTexture::default(), |page| GivenTexture { view: page.view, generation: page.generation })
@@ -384,6 +385,65 @@ impl DistanceField {
         self.planned = false;
         self.shown = Default::default();
         self.objects = Default::default();
+    }
+
+    /// The frame's passes. `anew`: every brick is to merge again.
+    fn set_up(&mut self, anew: bool, setup: &mut Setup<'_>) {
+        let frame = setup.frame;
+        // (a table may hold more rows than were asked for)
+        let rows = [FieldInstance::DESC.id, Mesh::DESC.id].map(|table| frame.scene.rows(table));
+        let more = (0..2).any(|i| rows[i] > self.rows[i]);
+        let fits = self.rows[0] != 0 && (!more || self.make_room(rows));
+        let rules = Rules::of(frame).filter(|_| fits);
+        let able = KERNELS.iter().all(|kernel| kernel.check_on(&setup.caps).is_ok());
+        if core::mem::replace(&mut self.epoch, frame.device_epoch) != frame.device_epoch {
+            self.new_device();
+        }
+        let started = match rules {
+            Some(rules) if able => self.rules == Some(rules) || self.start(rules),
+            _ => false,
+        };
+        if !started {
+            self.stop();
+            // SAFETY: after the plan nothing writes the meshes until the next frame begins.
+            let generations = frame.scene.meshes();
+            let generations = unsafe { generations.column(Mesh::gen) };
+            self.meshes.follow(generations, frame.scene.new_page);
+            // The chain says by name what this device lacks; and pages that are left go back in the pass' own frame.
+            match self.rows[0] != 0 && (rules.is_some() || self.no_page.is_some()) {
+                true => self.declare(setup),
+                false => self.run.idle(),
+            }
+            return;
+        }
+        if frame.scene.new_page {
+            self.feed.clear();
+            self.instances.clear();
+            self.heights.clear();
+            self.schedule.forget();
+            (self.planned, self.shown) = (false, Default::default());
+        }
+        if anew {
+            self.schedule.forget();
+            self.planned = false;
+        }
+        // The frame before ends here, not with its plan: its kernels read which instances moved. While they have yet to
+        // run none settles.
+        if !self.planned {
+            self.instances.end_frame();
+        }
+        let shifted = self.follow_origin(frame.settings.render_origin);
+        let into = feed::Into {
+            instances: &mut self.instances,
+            schedule: &mut self.schedule,
+            atlas: &mut self.atlas,
+            meshes: &mut self.meshes,
+            heights: &mut self.heights,
+        };
+        let changed = self.feed.follow(&frame.scene, shifted, into);
+        self.follow_atlas(changed);
+        self.plan(frame);
+        self.declare(setup);
     }
 
     /// Starts a field of `rules`. False when there is no memory.
@@ -914,9 +974,6 @@ impl Kind for DistanceField {
     const KEYS: Option<u8> = Some(KEYS);
     const PASS_NAME: u32 = pass_name::DISTANCE_FIELD;
 
-    fn distance_field(&mut self) -> Option<&mut DistanceField> {
-        Some(self)
-    }
     fn reserve(&mut self, capacities: &Capacities) -> bool {
         let rows = [capacities.field_instances, capacities.meshes];
         let more = (0..2).any(|i| rows[i] > self.rows[i]);
@@ -932,61 +989,9 @@ impl Kind for DistanceField {
         if before != BEFORE {
             return;
         }
-        let frame = setup.frame;
-        // (a table may hold more rows than were asked for)
-        let rows = [FieldInstance::DESC.id, Mesh::DESC.id].map(|table| frame.scene.rows(table));
-        let more = (0..2).any(|i| rows[i] > self.rows[i]);
-        let fits = self.rows[0] != 0 && (!more || self.make_room(rows));
-        let rules = Rules::of(frame).filter(|_| fits);
-        let able = KERNELS.iter().all(|kernel| kernel.check_on(&setup.caps).is_ok());
-        if core::mem::replace(&mut self.epoch, frame.device_epoch) != frame.device_epoch {
-            self.new_device();
-        }
-        let started = match rules {
-            Some(rules) if able => self.rules == Some(rules) || self.start(rules),
-            _ => false,
-        };
-        if !started {
-            self.stop();
-            // SAFETY: after the plan nothing writes the meshes until the next frame begins.
-            let generations = frame.scene.meshes();
-            let generations = unsafe { generations.column(Mesh::gen) };
-            self.meshes.follow(generations, frame.scene.new_page);
-            // The chain says by name what this device lacks; and pages that are left go back in the pass' own frame.
-            match self.rows[0] != 0 && (rules.is_some() || self.no_page.is_some()) {
-                true => self.declare(setup),
-                false => self.run.idle(),
-            }
-            return;
-        }
-        if frame.scene.new_page {
-            self.feed.clear();
-            self.instances.clear();
-            self.heights.clear();
-            self.schedule.forget();
-            (self.planned, self.shown) = (false, Default::default());
-        }
-        if core::mem::take(&mut self.anew) {
-            self.schedule.forget();
-            self.planned = false;
-        }
-        // The frame before ends here, not with its plan: its kernels read which instances moved. While they have yet to
-        // run none settles.
-        if !self.planned {
-            self.instances.end_frame();
-        }
-        let shifted = self.follow_origin(frame.settings.render_origin);
-        let into = feed::Into {
-            instances: &mut self.instances,
-            schedule: &mut self.schedule,
-            atlas: &mut self.atlas,
-            meshes: &mut self.meshes,
-            heights: &mut self.heights,
-        };
-        let changed = self.feed.follow(&frame.scene, shifted, into);
-        self.follow_atlas(changed);
-        self.plan(frame);
-        self.declare(setup);
+        let told = &setup.frame.field;
+        self.set_up(told.get().anew, setup);
+        told.set(Told { merge: self.merge(), merges: self.merges, pages: self.pages(), anew: false });
     }
 
     fn execute<D: Device>(&mut self, run: &Run<'_>, frame: &mut CoreFrame<'_, D>) -> Status {
@@ -997,7 +1002,9 @@ impl Kind for DistanceField {
             self.release_pages(frame);
             return self.run.execute(&chain(&self.creates), run, frame);
         }
-        self.work(run, frame)
+        let status = self.work(run, frame);
+        frame.frame.field.get_mut().merges = self.merges;
+        status
     }
 
     fn pipeline_module_key(&self, key: u32) -> u64 {

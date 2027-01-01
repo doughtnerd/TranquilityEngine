@@ -23,6 +23,7 @@ use crate::kernels::{Kernel, Tier};
 use crate::passes::distance_field::clipmap::CLIPMAPS;
 use crate::passes::kinds::decals;
 use crate::pipeline::keys::Pass;
+use crate::pipeline::Pipelines;
 
 /// The range of the kernels' pipeline keys.
 pub const KEYS: u8 = Pass::GlobalIllumination.id();
@@ -279,6 +280,13 @@ pub fn view(creates: Option<&Creates>) -> ChainSpec<'_> {
 /// (Over the finished light and before the fog, which is between the eye and a surface, not on it.)
 pub fn keep() -> ChainSpec<'static> {
     ChainSpec { kernels: &COLOURS, ..chain("giColour", "globalIllumination/colour/chain", PassKind::VolumetricApply) }
+}
+
+/// The picture is drawn without `kernels`, and lit by what it has: they are made once no pipeline of it waits.
+pub fn defer(kernels: &[PassSpec<'_>], pipelines: &mut Pipelines) {
+    for key in kernels.iter().filter_map(|kernel| kernel.key(0)) {
+        pipelines.defer(key, true);
+    }
 }
 
 /// The links of `repeats`, whose kernels are `kernels` of a chain over and over: those with something to do, into `out`.

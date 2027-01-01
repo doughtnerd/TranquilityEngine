@@ -12,7 +12,7 @@ use super::kinds_host::{Scene, COLOUR};
 use render_abi::tables::{fog_flags, fog_volume_flags, frame_flags};
 use render_abi::FogVolume;
 use render_core::passes;
-use render_core::passes::kinds::{BuiltIn, Kinds};
+use render_core::passes::kinds::{BuiltIn, Kinds, VirtualShadows};
 use render_core::{scene, Status};
 use render_device::{BindGroupId, BindingResource, BufferId, TextureDimension, TextureFormat, TextureId};
 use render_null::{ComputeRecord, DrawLog, PassRecord};
@@ -140,7 +140,8 @@ impl World {
     pub fn end(&mut self) -> Frame {
         self.scene.device.inner.take_log();
         self.scene.device.take_writes();
-        self.scene.end(&mut self.kinds);
+        // (the table as the engine's own frame draws with it: `frame::execute_frame`)
+        self.scene.end(&mut VirtualShadows::paged(&mut self.kinds));
         assert_eq!(self.scene.device.inner.refusals(), [], "the device refused nothing");
         Frame { log: self.scene.device.inner.take_log(), writes: self.scene.device.take_writes() }
     }

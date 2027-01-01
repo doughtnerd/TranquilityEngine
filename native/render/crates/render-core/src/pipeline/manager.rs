@@ -14,7 +14,8 @@
 //!
 //! **A key that draws nothing** (task F25c, ruling R149). A pass may say of a key that the picture is whole without
 //! it ([`Pipelines::defer`]): a kernel whose absence only means that nothing is culled (the GPU instance cull's,
-//! and the depth pyramid's when only that cull reads the pyramid). Such a key is started **only when no other key
+//! and the depth pyramid's when only that cull reads the pyramid), and global illumination's, whose light comes some
+//! frames after the surfaces it falls on. Such a key is started **only when no other key
 //! waits to be started**, however early it was asked for and though a dispatch asks for it every frame: the frame's
 //! budget and its modules go to the pipelines without which something is not drawn, so a frame draws when it would
 //! have drawn without the kernel. What is said holds until it is said otherwise (a pass says it each frame it asks),
