@@ -13,10 +13,12 @@
 //! | [`DETAIL_FRAME_PREV_WIND`] (4) | the frame before's |
 //! | [`DETAIL_FRAME_PULSE`], [`DETAIL_FRAME_PREV_PULSE`] | the gusts' pulse, hertz (`FrameSettings.detail_pulse`), and the frame before's |
 //! | [`DETAIL_FRAME_ORIGIN`] (2) | the render origin's x and z, so the gusts are read in the world |
+//! | [`DETAIL_FRAME_STILL_EYE`] (3), [`DETAIL_FRAME_PREV_STILL_EYE`] (3) | the place the shadows that are kept are thinned from, origin-relative, which follows the main camera in steps; and the frame before's, in this frame's render space |
 //! | [`DETAIL_FRAME_WORDS`] on | a record a row of table 30, at the row's index, [`DETAIL_ROW_WORDS`] each |
 //!
 //! After a gap (the first frame, a frame number that does not follow, a time that went back or jumped more than
-//! [`DETAIL_GAP_SECONDS`]) the frame before's values are this frame's: nothing was drawn to move from.
+//! [`DETAIL_GAP_SECONDS`]) the frame before's values are this frame's: nothing was drawn to move from. The kept shadows'
+//! place is not: it is what was said last, for a page drawn then may be kept still.
 //!
 //! **A row's record** ([`DETAIL_ROW_WORDS`] words): its terrain's matrix ([`DETAIL_ROW_WORLD`], twelve words: its
 //! three axes, then its place, origin-relative metres; `terrain::placing`), its kind's healthy and dry colours
@@ -48,7 +50,9 @@ pub const DETAIL_FRAME_PREV_WIND: usize = 12;
 pub const DETAIL_FRAME_PULSE: usize = 16;
 pub const DETAIL_FRAME_PREV_PULSE: usize = 17;
 pub const DETAIL_FRAME_ORIGIN: usize = 18;
-pub const DETAIL_FRAME_WORDS: usize = 20;
+pub const DETAIL_FRAME_STILL_EYE: usize = 20;
+pub const DETAIL_FRAME_PREV_STILL_EYE: usize = 23;
+pub const DETAIL_FRAME_WORDS: usize = 26;
 
 /// The row's terrain's matrix: [`DETAIL_ROW_WORLD_WORDS`] words, an axis three (x, y, z), then its place.
 pub const DETAIL_ROW_WORLD: usize = 0;

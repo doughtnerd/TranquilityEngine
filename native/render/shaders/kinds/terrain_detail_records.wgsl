@@ -3,8 +3,10 @@
 // instance, its row's record, and where the frame's camera, time and wind put a vertex of it. The first part of the
 // details' `kind/vertex` and `kind/caster_vertex` chunks, so a view and a shadow map place a vertex with one function.
 //
-// Two buffers. `detail_frame` is the frame's: a header (the main camera's eye, the time and the wind, this frame's
-// and the frame before's) and a record a row of table 30, at the row's index: its terrain's matrix, its kind's
+// Two buffers, which the text this one is part of declares: a draw's in its kind's group (`terrain_detail_buffers.wgsl`),
+// a kernel's in its own (`virtual_shadows/details.wgsl`). `detail_frame` is the frame's: a header (the main camera's eye,
+// the time and the wind, this frame's and the frame before's, and where the shadows that are kept were thinned from) and
+// a record a row of table 30, at the row's index: its terrain's matrix, its kind's
 // colours, distance and sway, the tier's density, its mesh's height. `detail_slots` is the host's instances, 16 words
 // a slot: a draw's instance `i` is slot `i`, the plugin's matrix (in its terrain's own space) with its four `w` lanes
 // holding the instance's thinning random, its colour noise and its row's index in table 30.
@@ -18,7 +20,9 @@ const DETAIL_FRAME_PREV_WIND: u32 = 12u;
 const DETAIL_FRAME_PULSE: u32 = 16u;
 const DETAIL_FRAME_PREV_PULSE: u32 = 17u;
 const DETAIL_FRAME_ORIGIN: u32 = 18u;
-const DETAIL_FRAME_WORDS: u32 = 20u;
+const DETAIL_FRAME_STILL_EYE: u32 = 20u;
+const DETAIL_FRAME_PREV_STILL_EYE: u32 = 23u;
+const DETAIL_FRAME_WORDS: u32 = 26u;
 const DETAIL_ROW_WORLD: u32 = 0u;
 const DETAIL_ROW_WORLD_WORDS: u32 = 12u;
 const DETAIL_ROW_HEALTHY: u32 = 12u;
@@ -37,9 +41,6 @@ const DETAIL_INSTANCE_ROW: u32 = 11u;
 
 // The share of its instances a kind keeps at its far distance (the plugin's: `detailMaterial.ts`' FAR_DENSITY).
 const DETAIL_FAR_DENSITY: f32 = 0.35;
-
-@group(2) @binding(8) var<storage, read> detail_frame: array<u32>;
-@group(2) @binding(9) var<storage, read> detail_slots: array<u32>;
 
 fn detail_f32(at: u32) -> f32 {
     return bitcast<f32>(detail_frame[at]);
@@ -188,6 +189,20 @@ fn detail_wind(terrain: mat4x4f, local: mat4x4f, along: vec3f) -> vec3f {
     return vec3f(dot(local[0].xyz, in_terrain), dot(up, in_terrain), dot(local[2].xyz, in_terrain)) / max(sqrt(dot(up, up)), 1e-4);
 }
 
+// The share of its size an instance is drawn at, seen from `eye` (origin-relative): 0 where it is not drawn.
+//
+// The distance fade runs over the last fifth of the kind's distance. The thinning keeps the instances whose random
+// is under a share that falls from the tier's density at a quarter of the distance to `DETAIL_FAR_DENSITY` of it at
+// the end, each over a band of 0.04, so an instance shrinks away and never pops.
+fn detail_share(instance: DetailInstance, eye: vec3f) -> f32 {
+    let far = max(instance.distance, 1e-3);
+    let d = distance(instance.world[3].xyz, eye);
+    let fade = clamp((far - d) / (0.2 * far), 0.0, 1.0);
+    let keep = instance.density * mix(1.0, DETAIL_FAR_DENSITY, smoothstep(0.25 * far, far, d));
+    let thin = 1.0 - smoothstep(keep - 0.04, keep, instance.random);
+    return fade * thin;
+}
+
 // Where the vertex `p` (mesh units) of `instance` is drawn with one frame's camera, time and wind: xyz the vertex in
 // mesh units, bent by the wind and shrunk towards the instance's origin; w the share it is shrunk to, 0 where the
 // instance is not drawn (past the kind's distance, or thinned away).
@@ -196,19 +211,12 @@ fn detail_wind(terrain: mat4x4f, local: mat4x4f, along: vec3f) -> vec3f {
 // strength and its turbulence. `pulse`: hertz. `origin`: the render origin's x and z, so the gusts are read at the
 // instance's place in the world and do not move with the render origin.
 //
-// The distance fade runs over the last fifth of the kind's distance. The thinning keeps the instances whose random
-// is under a share that falls from the tier's density at a quarter of the distance to `DETAIL_FAR_DENSITY` of it at
-// the end, each over a band of 0.04, so an instance shrinks away and never pops. The bend grows with the square of
-// the height along the mesh, by the wind's strength, a gust (noise that travels with the wind, and a pulse) and a
-// flutter of the instance's own, and the tip is lowered by what the arc takes.
+// The bend grows with the square of the height along the mesh, by the wind's strength, a gust (noise that travels with
+// the wind, and a pulse) and a flutter of the instance's own, and the tip is lowered by what the arc takes.
+// (`detail_bend_most` is the most it comes to.)
 fn detail_place(p: vec3f, instance: DetailInstance, eye_time: vec4f, wind: vec4f, pulse: f32, origin: vec2f) -> vec4f {
-    let far = max(instance.distance, 1e-3);
     // the instance's root in the world, where the camera and the gusts are
     let root = instance.world[3].xyz;
-    let d = distance(root, eye_time.xyz);
-    let fade = clamp((far - d) / (0.2 * far), 0.0, 1.0);
-    let keep = instance.density * mix(1.0, DETAIL_FAR_DENSITY, smoothstep(0.25 * far, far, d));
-    let thin = 1.0 - smoothstep(keep - 0.04, keep, instance.random);
     let height = max(instance.height, 1e-3);
     let t = clamp(p.y / height, 0.0, 1.0);
     let dir = wind.xy;
@@ -223,8 +231,14 @@ fn detail_place(p: vec3f, instance: DetailInstance, eye_time: vec4f, wind: vec4f
     let off = dir_mesh * (t * t * bend * height);
     var q = p + off;
     q.y -= 0.5 * dot(off, off) / height;
-    let share = fade * thin;
+    let share = detail_share(instance, eye_time.xyz);
     return vec4f(q * share, share);
+}
+
+// The most `detail_place` bends by, either way, in a wind: the strength, 0.8 and 0.3 of its turbulence in gusts and 0.12
+// in the flutter.
+fn detail_bend_most(wind: vec4f, sway: f32) -> f32 {
+    return min(0.06 * abs(wind.z) * (1.0 + 1.22 * abs(wind.w)), 0.9) * abs(sway);
 }
 
 // The vertex this frame, and the frame before (the header's `PREV` values: the frame before's camera, time and
@@ -237,4 +251,11 @@ fn detail_now(p: vec3f, instance: DetailInstance) -> vec4f {
 fn detail_before(p: vec3f, instance: DetailInstance) -> vec4f {
     let origin = vec2f(detail_f32(DETAIL_FRAME_ORIGIN), detail_f32(DETAIL_FRAME_ORIGIN + 1u));
     return detail_place(p, instance, detail_vec4(DETAIL_FRAME_PREV_EYE), detail_vec4(DETAIL_FRAME_PREV_WIND), detail_f32(DETAIL_FRAME_PREV_PULSE), origin);
+}
+
+// The vertex in a shadow that is kept over frames: as it stands without a wind, shrunk as from the place such shadows
+// are thinned from, which follows the camera in steps.
+fn detail_still(p: vec3f, instance: DetailInstance) -> vec4f {
+    let share = detail_share(instance, detail_vec3(DETAIL_FRAME_STILL_EYE));
+    return vec4f(p * share, share);
 }

@@ -17,6 +17,7 @@
 //! | `clusters.rs` | the casters drawn by their clusters, cut to each page |
 //! | `terrain.rs` | the terrains' patches, by the texel of the page's map |
 //! | `crowds.rs`, `virtual_shadows/crowds.wgsl` | the crowds' agents, a row each, written on the GPU |
+//! | `details.rs`, `virtual_shadows/details*.wgsl` | a terrain's grass and scattered meshes, cut to the pages on the GPU |
 //! | `raster.rs`, `paged.rs` | the pages drawn, with every kind's chunks |
 //! | `masks.rs`, `virtual_shadows/masks.wgsl` | a view's masks, worked out and packed into `screen_light` |
 //! | `receivers.rs`, `lighting/pages.wgsl` | what a lookup of the pages themselves reads, and who does |
@@ -56,7 +57,7 @@
 //! The kernels need what every WebGPU device has. A device with less runs none of them, and the error ring names the
 //! kernel and what it needs (ruling R171).
 //!
-//! # Which casters, and what is not there
+//! # Which casters
 //!
 //! What casts in a cascade casts here, with the same record and the same chunks (`casters.rs`), and a triangle is drawn
 //! by a pair of a caster and a page.
@@ -68,10 +69,7 @@
 //! | clustered | the casters stage's, one a surface | clusters, to a texel of the page (`clusters.rs`) |
 //! | terrains | a patch each (`terrain.rs`) | the quadtree's level, by the texel of the page's map |
 //! | crowds | an agent each, written on the GPU (`crowds.rs`) | the slot its first camera shows |
-//!
-//! A terrain's details (grass cards, scattered meshes) cast in no page: with the sun's shadow in the pages they lose theirs,
-//! and the error ring says so. (Unreal draws its grass into the pages as it does any instance; here a detail is no caster
-//! row, and one would have to be written for each instance on the GPU, as an agent's is.)
+//! | a terrain's details: grass cards, scattered meshes | none: the GPU pairs each instance with its pages (`details.rs`) | the tier's distance and thinning, as in a view; what sways is drawn each frame near the camera and stands still past the tier's `shadow_moves_distance` |
 //!
 //! **No depth is biased here.** The receiver is moved off its surface by the page's texel where the page is read
 //! (`render/vsm/project.ts`), so a bias of the raster's would be counted twice.
@@ -86,6 +84,7 @@ mod casters;
 mod chains;
 mod clusters;
 mod crowds;
+mod details;
 mod froxels;
 mod locals;
 mod maps;
@@ -107,8 +106,8 @@ mod what_moves;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use render_abi::tables::{light_kind, pass_name, shadow_filter, terrain_detail_flags, tier_flags, view_flags};
-use render_abi::{Capacities, Light as LightTable, TerrainDetail, View as ViewTable, VirtualShadows as Record};
+use render_abi::tables::{light_kind, pass_name, shadow_filter, tier_flags, view_flags};
+use render_abi::{Capacities, Light as LightTable, View as ViewTable, VirtualShadows as Record};
 use render_device::{ComputePipelineDesc, Device, RenderPipelineDesc, ShaderId};
 
 use super::kinds::screen_pass::{geometry_views, size_of, view_of, Lens, Seen};
@@ -302,6 +301,7 @@ impl VirtualShadows {
         let mut rows = [0; ROWS];
         rows[0] = 1 + views as u64;
         rows[1] = self.casters.terrain_bytes().div_ceil(chains::TERRAIN_STEP).next_power_of_two();
+        rows[2] = self.casters.detail_bytes().div_ceil(details::WORK_STEP).next_power_of_two();
         let none = ChainArgs { repeats: &[], links: &[], views: &[], rows, given: &[], textures: &[] };
         if no_pages && !no_marking {
             self.marking.idle();
@@ -314,15 +314,20 @@ impl VirtualShadows {
             self.pages.idle();
         } else {
             let dirty = self.casters.casters.dirty;
+            let [mark, cull] = self.casters.detail_groups();
             let frame = Repeat {
-                counts: [u32::from(settings.record.static_pages), self.casters.agents(), 0, 0],
+                counts: [u32::from(settings.record.static_pages), self.casters.agents(), mark, cull],
                 size: [dirty, if dirty == 0 { 0 } else { MAPS as u32 }],
                 ..Repeat::ONCE
             };
-            let kernels = chains::pages_order(self.casters.clustered, self.casters.streamed);
-            let links = [Link { kernels: chains::PLACE_CROWDS, repeat: 0 }, Link { kernels, repeat: 0 }];
-            let links = &links[usize::from(self.casters.agents() == 0)..];
-            let _ = self.pages.setup(&pages, setup, &ChainArgs { repeats: &[frame], links, ..none });
+            let order = chains::pages_order(chains::Work {
+                crowds: self.casters.agents() != 0,
+                clustered: self.casters.clustered,
+                streamed: self.casters.streamed,
+                details: cull != 0,
+            });
+            let links = order.map(|kernels| Link { kernels, repeat: 0 });
+            let _ = self.pages.setup(&pages, setup, &ChainArgs { repeats: &[frame], links: &links, ..none });
         }
         if no_marking || no_pages || !self.draws(setup.frame) {
             self.raster.idle();
@@ -435,10 +440,6 @@ impl VirtualShadows {
         let [marking, pages, _] = all(settings.tier);
         if self.draws(frame.frame) {
             self.casters.say(&mut frame.frame.results);
-            if frame.frame.served.any() && details_cast(frame.frame) {
-                let words = format_args!("grass and scattered meshes of a terrain cast no shadow into the virtual shadow maps");
-                frame.frame.results.push_refused_as(Status::NotImplemented, "virtualShadows/details", 0, words);
-            }
             // what cannot be drawn yet is out of the casters before they are sent
             self.raster.prepare(frame, settings, &mut self.casters);
             let new = [casters::CASTER_ROWS, terrain::FRAME, crowds::PARAMS].map(|name| self.pages.is_new(frame.graph, name, 0));
@@ -492,6 +493,16 @@ impl VirtualShadows {
             kept,
             wide: frame.frame.served.wide(),
         });
+        if self.draws(frame.frame) && frame.graph.targets(self.pages.pass()).is_some() {
+            let new = [casters::CASTER_ROWS, details::WORK].map(|name| self.pages.is_new(frame.graph, name, 0));
+            let (run, maps) = (&self.pages, self.schedule.maps());
+            let lights = self.lights.iter().filter_map(|light| maps.of(light.id));
+            let write = |name: &str, at, bytes: &[u8]| run.write(&pages, frame, name, at, bytes);
+            let status = self.casters.send_details(maps.sun_levels(), lights, new, write);
+            if status != Status::Ok {
+                return status;
+            }
+        }
         let params = bytes_of(self.schedule.param_words(self.views.len()));
         let mut status = self.marking.write(&marking, frame, chains::PARAMS, 0, params);
         for (name, words, sent) in [
@@ -599,16 +610,6 @@ impl VirtualShadows {
         let offered = self.schedule.readable(&self.lights);
         frame.frame.served.offer(made.0, settings, sun, offered);
     }
-}
-
-/// Whether a detail of a terrain casts, which no page holds. (Unreal draws its grass into the pages.)
-fn details_cast(frame: &FrameContext) -> bool {
-    const CASTING: u16 = terrain_detail_flags::LIVE | terrain_detail_flags::CASTS;
-    let rows = frame.scene.rows(TerrainDetail::DESC.id) as usize;
-    let table = frame.scene.terrain_details();
-    // SAFETY: as `see`'s.
-    let flags = unsafe { table.column(TerrainDetail::flags) };
-    flags.iter().take(rows).skip(1).any(|&flags| flags & CASTING == CASTING)
 }
 
 /// Whether the views of the graph's view `view` have masks this frame.
