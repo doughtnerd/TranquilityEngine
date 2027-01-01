@@ -60,7 +60,7 @@ fn kind_world() -> mat4x4f {
 fn graph_normal_w(inverse_x: vec3f, inverse_y: vec3f, inverse_z: vec3f, normal: vec3f) -> vec3f {
     let turned = inverse_x * normal.x + inverse_y * normal.y + inverse_z * normal.z;
     let length2 = dot(turned, turned);
-    return select(turned * inverseSqrt(length2), vec3f(0.0), length2 == 0.0);
+    return turned * inverseSqrt(select(length2, 1.0, length2 == 0.0));
 }
 
 // `decal_out` with an opacity of its own for the base colour (and a multiply decal's tint), the normal and the mask.

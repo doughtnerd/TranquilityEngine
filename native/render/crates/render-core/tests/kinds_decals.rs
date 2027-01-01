@@ -980,9 +980,12 @@ fn a_group_the_device_refuses_leaves_out_that_shaders_decals_and_names_the_row()
     world.scene.end(&mut world.kinds);
     world.scene.device.refuse_group = Some("decals/group/graph");
     for _ in 0..WARM {
-        world.scene.frame(&mut world.kinds);
+        world.scene.begin();
+        world.scene.end(&mut world.kinds);
     }
-    assert!(world.scene.device.inner.take_log().passes.iter().any(|pass| pass.label == DBUFFER && pass.draws.len() == 1));
+    let log = world.scene.device.inner.take_log();
+    let drawn: Vec<usize> = log.passes.iter().filter(|pass| pass.label == DBUFFER).map(|pass| pass.draws.len()).collect();
+    assert_eq!(drawn.last(), Some(&1), "the built-in decal alone: {drawn:?}");
     let said = world.said();
     assert_eq!(said.len(), 1, "{said:?}");
     assert!(said[0].starts_with(&format!("material row {} draws no decal: ", common::row(moss))), "{said:?}");

@@ -24,7 +24,7 @@ Above, left to right, then below:
 | `colour-held`, `normal-held`, `mask-held` | the same through a material file | one opacity at 0.25, the other two whole: a faint mark; flat ridges; the wall's own gloss |
 | `multiplied`, `multiplied-held` | `stamp`, multiply | the mark's colours darken the wall; a quarter as much |
 | `tinted` | `stamp` | the decal's own colour (red) and opacity 0.5 over the graph's |
-| `mirrored` | `stamp` | the box's X turned round: the F reads backwards, and the ridges are lit from the other side |
+| `mirrored` | `stamp` | the box's X turned round: the F reads backwards, and the ridges turn round with it |
 | `ring` | `ring` shader asset | a ring, glossy |
 | `under`, `between`, `over` | `stamp`, built-in, `weave` graph | orders 0, 1, 2: red over the mark, teal bands over the red |
 
