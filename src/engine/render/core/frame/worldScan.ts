@@ -27,12 +27,14 @@ import { Camera } from "../../camera";
 import { Fog, FogVolume, LensFlare, ParticleSystem, PostProcessing } from "../../components";
 import { FILM_GRAIN_DEFAULT_INTENSITY } from "../../filmGrain";
 import { Graphics } from "../../Graphics";
+import { giCameraPlan } from "../../gi/giRules";
 import { addPlannedPasses, clearPlannedPasses, noPlannedPasses, type PostSettings } from "../../postEffects";
 import { LightProbeVolume } from "../../probeVolume/LightProbeVolume";
 import type { ComponentClass } from "../../renderFeatures";
 import { beginMeshLookups, endMeshLookups, meshesIfLoaded } from "../../../scene/models";
 import { MeshRenderer } from "../../meshRenderer";
 import { CannotDraw } from "./cannotDraw";
+import { giRulesOf } from "./globalIlluminationRows";
 
 /** Syncs between two scans of the World's components. */
 export const SCAN_EVERY = 30;
@@ -205,9 +207,11 @@ export class WorldScan {
     if (passes.bloom || passes.sslf || passes.chromaticAberration || passes.autoExposure || passes.panini || (settings !== null && imageEffects(settings, tier))) this.say("post");
     if (passes.depthOfField) this.say("depthOfField");
     if (passes.motionBlur) this.say("motionBlur");
-    if (passes.ssr) this.say("ssr");
-    if (passes.ssgi) this.say("ssgi");
     const antialias = main.projection === "orthographic" && tier.antialias === "taa" ? "smaa" : tier.antialias;
+    // (a view that global illumination gathers has neither: its rays stand for both, as on Babylon's path)
+    const gathered = giCameraPlan(giRulesOf(world, null), antialias, main.projection !== "orthographic", false);
+    if (passes.ssr && (gathered === null || gathered.reflections === "off")) this.say("ssr");
+    if (passes.ssgi && gathered === null) this.say("ssgi");
     if (antialias === "taa") {
       this.say("taa");
       if (tier.upscaling !== "nativeAA") this.say("upscaling");

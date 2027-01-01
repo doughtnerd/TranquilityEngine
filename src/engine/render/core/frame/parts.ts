@@ -51,6 +51,7 @@ registerBuiltinDrawer("skinning", () => import("./skinDrawer").then((m) => m.ski
 registerRowWriter(() => import("./terrainRows").then((m) => m.terrainRows)); // D17a
 registerRowWriter(() => import("./distanceFieldRows").then((m) => m.distanceFieldRows)); // D8c1: after the terrains', which tell it of theirs; its rays' first reader is the line below
 registerRowWriter(() => import("./manyLightRows").then((m) => m.manyLightRows)); // D8c2
+registerRowWriter(() => import("./globalIlluminationRows").then((m) => m.globalIlluminationRows)); // D8c3: the lights' rows are written after every `prepare`, and read its flag
 // The sky's half is two lines, as the terrain's: its records go behind the frame's settings, which a row writer writes.
 registerBuiltinDrawer("sky", () => import("./skyRows").then((m) => m.skyDrawer)); // D12b
 registerRowWriter(() => import("./skyRows").then((m) => m.skyRows)); // D12b

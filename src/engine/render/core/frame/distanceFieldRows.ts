@@ -7,7 +7,7 @@
  * **Two halves.** {@link fieldRowsOf} is the store a core's row writers tell their drawables to: who makes a drawable
  * row says what it draws ({@link FieldRows.hold}), whether it is in the field ({@link FieldRows.show}) and that it is gone
  * ({@link FieldRows.drop}); the terrains' writer the same of a terrain. {@link distanceFieldRows} is the row writer that
- * sends them: it asks `giRules` whether there is a field this frame, and writes the record and the rows.
+ * sends them: it asks `giRulesOf` (`globalIlluminationRows.ts`) whether there is a field this frame, and writes the record and the rows.
  *
  * **While there is no field the store holds nothing**, and each of its calls returns at once. When one starts,
  * {@link FieldRows.version} moves: whoever holds drawables tells them all again, as it does when a material's answers
@@ -37,9 +37,8 @@ import { Mat4 } from "../../../core/mat4";
 import type { World } from "../../../core/World";
 import { beginMeshLookups, BUILTIN_PREFIX, endMeshLookups, meshesIfLoaded, MODEL_SPACE_SUFFIX, modelLoadVersion, type ModelMesh } from "../../../scene/models";
 import type { MeshField, StoredMeshField } from "../../../models/distanceField/format";
-import { Environment } from "../../components";
 import { GiColorMix } from "../../gi/materialColors";
-import { giRules, type GatherMode, type GiContext, type GiRules, type ReflectionRays } from "../../gi/giRules";
+import type { GatherMode, GiRules, ReflectionRays } from "../../gi/giRules";
 import { Graphics } from "../../Graphics";
 import {
   FIELD_INSTANCE,
@@ -67,6 +66,7 @@ import {
 import type { CoreHost, FrameCapacities, FrameInputs } from "../CoreHost";
 import { HANDLE_INDEX_MASK, type OtherTable } from "../MeshWriter";
 import { FieldColours, type MaterialTextureOf } from "./fieldColours";
+import { giRulesOf } from "./globalIlluminationRows";
 import type { RowWriter, RowWriterFactory } from "./hooks";
 import { meshFieldBlock, meshFieldBytesOf, type MeshFieldBytes } from "./meshFieldBytes";
 import { materialTextureOf } from "./materialRows";
@@ -81,8 +81,6 @@ const SHAPES: Readonly<Record<string, number>> = {
 };
 const GATHERS: Readonly<Record<GatherMode, number>> = { worldProbes: GI_GATHER_WORLD_PROBES, screenProbes: GI_GATHER_SCREEN_PROBES, adaptiveProbes: GI_GATHER_ADAPTIVE_PROBES };
 const RAYS: Readonly<Record<ReflectionRays, number>> = { off: GI_REFLECTION_RAYS_OFF, quarter: GI_REFLECTION_RAYS_QUARTER, full: GI_REFLECTION_RAYS_FULL };
-/** (Made once: this is asked every frame.) By the scene's indirect lighting and many lights. */
-const CONTEXTS: readonly GiContext[] = ([false, true] as const).flatMap((manyLights) => (["auto", "baked"] as const).map((indirectLighting) => ({ webgpu: true, manyLights, indirectLighting })));
 const WHITE: readonly number[] = [1, 1, 1];
 const BLACK: readonly number[] = [0, 0, 0];
 
@@ -431,21 +429,11 @@ export function fieldRowsOf(host: CoreHost): FieldRows {
   return store;
 }
 
-/** The tier's rules for `world` on the core frame, which is WebGPU's. */
-function rulesOf(world: World): GiRules {
-  const tier = Graphics.tier, all = world._componentsOfType(Environment);
-  let baked = 0;
-  for (let i = 0; i < all.length; i++) {
-    if (!all[i]!.isActiveAndEnabled) continue;
-    baked = all[i]!.indirectLighting === "baked" ? 1 : 0;
-    break;
-  }
-  return giRules(tier.globalIllumination, tier.tracedReflections, CONTEXTS[(tier.manyLights !== "off" ? 2 : 0) + baked]!);
-}
-
 /** The frame's `GlobalIllumination` record, of `rules` that have a field. (Without a closure: it is written every frame.) */
 function writeRules(rules: GiRules, settings: FrameInputs): void {
-  const { field, world, gather, reflections } = rules;
+  const { field, world } = rules;
+  // (a view's own light is noise that temporal antialiasing finishes, as `giCameraPlan` has it: without it a surface reads the World's probes)
+  const finished = Graphics.tier.antialias === "taa", gather = finished ? rules.gather : null, reflections = finished ? rules.reflections : null;
   if (field === null || settings.records === undefined) return;
   const at = settings.records.add(GLOBAL_ILLUMINATION), data = settings.records.data, f = GLOBAL_ILLUMINATION.fields;
   data.setUint16(at + f.fieldSize.offset, field.fieldSize, true);
@@ -481,7 +469,7 @@ export const distanceFieldRows: RowWriterFactory = (context): RowWriter => {
   let rules: GiRules | null = null;
   return {
     sync(world) {
-      rules = rulesOf(world);
+      rules = giRulesOf(world, host);
       rows.follow(rules.field !== null);
     },
     prepare(capacities, settings) {
