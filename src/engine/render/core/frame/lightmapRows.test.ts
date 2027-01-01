@@ -11,7 +11,7 @@ import { Graphics } from "../../Graphics";
 import { _beginBakeWrite } from "../../bakeWrites";
 import { Light } from "../../components";
 import { MeshRenderer } from "../../meshRenderer";
-import { BATCH, BATCH_FLAGS, DRAWABLE, DRAWABLE_FLAGS, LIGHT as LIGHT_TABLE, LIGHT_FLAGS, LIGHTMAP, LIGHTMAP_FLAGS, TABLE_LIGHTMAP, TIER_FLAGS } from "../abi";
+import { BATCH, BATCH_FLAGS, DRAWABLE, DRAWABLE_FLAGS, LIGHT as LIGHT_TABLE, LIGHT_FLAGS, LIGHTMAP, LIGHTMAP_FLAGS, TABLE_LIGHTMAP } from "../abi";
 import type { CoreHost } from "../CoreHost";
 import { CoreSurface } from "./CoreSurface";
 import { registerRowWriter, type RowWriter } from "./hooks";
@@ -585,6 +585,10 @@ describe("the `baked` lights beside the lightmaps on the core frame", () => {
   const OUT = { on: true, lights: false, main: false, casts: false, cascaded: false, baked: true };
   const ready = (): boolean => ["a", "c"].every((name) => rowsOf(name).length > 0 && of(name).light !== 0);
 
+  // (the tier these run on has dynamic GI, under which no lightmap is read and every light shines)
+  beforeEach(() => void (Graphics.globalIllumination = false));
+  afterEach(() => void (Graphics.globalIllumination = true));
+
   it("light until every atlas drawn is there, then light nothing, cast nothing and are no sun, and still count as lights", async () => {
     withLights(SUN, LAMP);
     const world = await start();
@@ -608,29 +612,17 @@ describe("the `baked` lights beside the lightmaps on the core frame", () => {
   }, 60_000);
 
   it("light while dynamic GI runs, and again nothing when it stops", async () => {
-    let gi = false;
-    // (its own part of the frame is a later task's: what it tells the core of the tier, said here in its place)
-    const remove = registerRowWriter(() => (): RowWriter => ({
-      sync() {},
-      prepare(_capacities, settings) {
-        if (gi) settings.tierFlags = (settings.tierFlags ?? 0) | TIER_FLAGS.GLOBAL_ILLUMINATION;
-      },
-    }));
-    try {
-      withLights(SUN);
-      const world = await start();
-      await framesUntil(world, ready);
-      await frames(world, 1);
-      expect(row(1)).toEqual(OUT);
-      gi = true;
-      await frames(world, 1);
-      expect(row(1)).toEqual(LIVE);
-      gi = false;
-      await frames(world, 1);
-      expect(row(1)).toEqual(OUT);
-    } finally {
-      remove();
-    }
+    withLights(SUN);
+    const world = await start();
+    await framesUntil(world, ready);
+    await frames(world, 1);
+    expect(row(1)).toEqual(OUT);
+    Graphics.globalIllumination = true;
+    await frames(world, 1);
+    expect(row(1)).toEqual(LIVE);
+    Graphics.globalIllumination = false;
+    await frames(world, 1);
+    expect(row(1)).toEqual(OUT);
   }, 60_000);
 
   it("light again when nothing draws with a lightmap any more, or on a new device until it has the atlases", async () => {

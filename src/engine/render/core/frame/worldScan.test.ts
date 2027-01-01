@@ -3,7 +3,7 @@
 // `resolvePostEffects` does (that function is the oracle: the scan reads the same rules without making its values), and
 // a World claimed after `releaseWorld` is warned from nothing said.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { defaultGraphics } from "../../../core/graphics";
+import { defaultGraphics, type QualityTier } from "../../../core/graphics";
 import { World } from "../../../core/World";
 import { Assets, Color, Engine, GameObject, Material, SceneManager } from "../../../index";
 import { loadModel, type ModelMesh } from "../../../scene/models";
@@ -146,11 +146,11 @@ describe("the World's scan for what the core frame cannot draw yet (task F2)", (
 
   it("says neither screen-space effect of a view that global illumination gathers, whose rays stand for them, and each of any other", () => {
     Graphics._apply("High");
-    const own = { ...Graphics.tier, antialias: "taa" as const, ssr: "high" as const, ssgi: "high" as const };
+    const own: QualityTier = { ...Graphics.tier, antialias: "taa", ssr: "high", ssgi: "high" };
     const camera = GameObject.create("camera");
     const view = camera.addBehavior(Camera, { projection: "perspective" } as never);
     camera.addBehavior(PostProcessing, { screenSpaceReflections: true, screenSpaceGI: true } as never);
-    const said = (values: Partial<typeof own>): string[] => {
+    const said = (values: Partial<QualityTier>): string[] => {
       vi.spyOn(Graphics, "tier", "get").mockReturnValue({ ...own, ...values });
       const warnings = new WorldWarnings();
       new WorldScan(warnings).sync(World.require());

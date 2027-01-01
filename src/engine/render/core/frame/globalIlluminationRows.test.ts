@@ -4,8 +4,9 @@
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { World } from "../../../core/World";
-import { Assets, Camera, Engine, Environment, GameObject, Graphics, SceneManager } from "../../../index";
+import { Assets, Camera, Engine, GameObject, Graphics, SceneManager } from "../../../index";
 import { steadyAllocations } from "../../../tests/allocationProfile";
+import { Environment } from "../../components";
 import { giRules } from "../../gi/giRules";
 import { GI_GATHER_ADAPTIVE_PROBES, GI_GATHER_SCREEN_PROBES, GI_GATHER_WORLD_PROBES, GI_REFLECTION_RAYS_FULL, GI_REFLECTION_RAYS_OFF, GI_REFLECTION_RAYS_QUARTER, GLOBAL_ILLUMINATION, TIER_FLAGS } from "../abi";
 import type { CoreHost } from "../CoreHost";
