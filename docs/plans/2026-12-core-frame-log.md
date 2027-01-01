@@ -2890,3 +2890,7 @@ their own entries above.
 - **Two tools for moving pictures (2026-12-31).** `tools/render-core-frame/flicker.mjs` counts what flickers in a picture that should
   stand still (K114's gate); `record.mjs` plays the by-eye views (`views.mjs`) and writes videos and pictures of them for the owner.
   Neither has run on a GPU yet; the views are played on a World without a picture in `views.test.mjs`.
+- **K115, found by testing D8b3b switched on (2027-01-01).** The caster list was sized by objects, not by their parts, so most of a
+  many-part object cast nothing into the pages, without a word. Fixed, and the core now says such a list is short. What is pushed still
+  has the switch off; the switched-on state, with every kind of object tested in both ways to a shadow, waits for the laptop.
+  - `coreDrawRoom.test.ts` waited a fixed 14 frames and failed whole on a loaded machine; it waits for the picture now.

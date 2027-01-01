@@ -235,6 +235,18 @@ interface BatchRow {
   users: number;
 }
 
+/** The submeshes one copy of each of a renderer's rows draws at most: by the level of each that has the most. */
+function partsOf(levels: readonly (readonly (BatchRow | null)[])[]): number {
+  let parts = 0;
+  for (let i = 0; i < levels.length; i++) {
+    const row = levels[i]!;
+    let most = 0;
+    for (let k = 0; k < row.length; k++) if (row[k]) most = Math.max(most, submeshRows(row[k]!.mesh.src));
+    parts += most;
+  }
+  return parts;
+}
+
 /** One renderer's rows. */
 interface Entry {
   readonly renderer: MeshRenderer;
@@ -270,6 +282,8 @@ interface Entry {
   settled: boolean;
   /** Its group crossfades (`LodRows.crossfades`) as it was last resolved: its batches have twins, its rows `FADE`. */
   fades: boolean;
+  /** What its rows take of `WorldRows.parts`. */
+  parts: number;
   /** In the pending list. */
   queued: boolean;
   /** The rescan that last saw it (-2: not yet, -1: dropped). */
@@ -338,6 +352,8 @@ class WorldRows implements RowWriter {
    * it fades), and the draws a list makes of its ranges (the sum over the batches of their mesh's submesh rows).
    */
   private fading = 0;
+  /** The submeshes of the renderers' rows, a row that can crossfade twice: theirs in `ListRoom.casters`. */
+  private parts = 0;
   private batchDraws = 0;
   private submeshesHeld = 0;
   private materialsHeld = 0;
@@ -502,7 +518,7 @@ class WorldRows implements RowWriter {
   prepare(capacities: FrameCapacities, settings: FrameInputs): void {
     const world = this.world, room = listRoom(this.host);
     if (world === null) {
-      room.instances = room.draws = 0;
+      room.instances = room.draws = room.casters = 0;
       return;
     }
     const pending = this.pending;
@@ -537,6 +553,7 @@ class WorldRows implements RowWriter {
     // take it once each here, the shadow rows' lists in `lightRows.ts`.
     room.instances = held + this.statics.drawablesHeld + this.proxies.drawablesHeld + this.skins.drawablesHeld + this.fading;
     room.draws = this.batchDraws + this.crowds.bins;
+    room.casters = this.parts + this.twins.parts + this.statics.partsHeld + this.proxies.partsHeld + this.skins.partsHeld;
     this.views.prepare(world, capacities, settings, room.instances, room.draws);
     // (after the views': a cluster view's bins are draws of its camera's list that are no range, counted a camera)
     // (`Graphics.clusters` off: no camera draws clusters, and the core asks for nothing of theirs)
@@ -670,7 +687,7 @@ class WorldRows implements RowWriter {
       const r = list[i]!;
       let e = this.byRenderer.get(r);
       if (e === undefined) {
-        e = { renderer: r, entity: r.node.entity, sources: null, levels: [], runs: [], tops: [], impostors: NO_IMPOSTORS, lightmap: null, handles: [], sortIds: [], tv: -1, layer: -1, flags: -1, group: -2, role: -1, settled: false, fades: false, queued: false, seen: -2 };
+        e = { renderer: r, entity: r.node.entity, sources: null, levels: [], runs: [], tops: [], impostors: NO_IMPOSTORS, lightmap: null, handles: [], sortIds: [], tv: -1, layer: -1, flags: -1, group: -2, role: -1, settled: false, fades: false, parts: 0, queued: false, seen: -2 };
         this.byRenderer.set(r, e);
         entries.push(e);
       }
@@ -781,6 +798,9 @@ class WorldRows implements RowWriter {
     e.tops = tops;
     // (its rows that can crossfade: those it had while it faded go, those it has now it fades come)
     this.fading += (fades ? levels.length : 0) - (e.fades ? e.handles.length : 0);
+    const parts = (fades ? 2 : 1) * partsOf(levels);
+    this.parts += parts - e.parts;
+    e.parts = parts;
     e.fades = fades;
     e.flags = -1; // its `FADE` bit is written again
     e.sources = sources;
@@ -1109,6 +1129,8 @@ class WorldRows implements RowWriter {
     }
     this.held -= e.handles.length;
     if (e.fades) this.fading -= e.handles.length;
+    this.parts -= e.parts;
+    e.parts = 0;
     e.fades = false;
     e.handles.length = e.sortIds.length = 0;
     this.useClusters(e, null, NO_RUNS, NO_LEVELS);
@@ -1467,7 +1489,7 @@ class WorldRows implements RowWriter {
     this.lightmaps.forget();
     this.baked = -1;
     this.unheard.length = this.newMeshes.length = this.newRuns.length = this.newBatches.length = 0;
-    this.held = this.submeshesHeld = this.materialsHeld = this.fading = this.batchDraws = 0;
+    this.held = this.submeshesHeld = this.materialsHeld = this.fading = this.parts = this.batchDraws = 0;
     this.structure = this.cursor = this.loads = this.files = this.lodVersion = this.materials = -1;
     this.recheck = false;
     this.world = null;

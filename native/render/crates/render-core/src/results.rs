@@ -64,8 +64,11 @@ pub mod short {
     pub const CASCADE_DRAWS: u32 = 6;
     /// The local lights' draw list (`passes/local_shadows.rs`, sized as the cameras'): draws left out.
     pub const LOCAL_DRAWS: u32 = 7;
+    /// The casters stage's caster rows (`Capacities.casters`), which the virtual shadow maps draw: rows left out, a row
+    /// being a submesh of an instance. Only of a frame that asks for them.
+    pub const CASTER_ROWS: u32 = 8;
     /// How many lists there are.
-    pub(super) const LISTS: usize = 8;
+    pub(super) const LISTS: usize = 9;
 }
 
 /// Where a ring's data starts, in bytes from its header.

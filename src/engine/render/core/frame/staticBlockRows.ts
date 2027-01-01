@@ -78,6 +78,7 @@
 import { cellKeyText } from "../../../scene/partition/grid";
 import { DRAW_FLAGS, NO_INDEX } from "../../../scene/partition/cellFile";
 import type { CellStaticsSection } from "../../../scene/partition/cellSections";
+import { submeshRows } from "../../../scene/modelRows";
 import { beginMeshLookups, endMeshLookups, meshesIfLoaded, type ModelMesh } from "../../../scene/models";
 import type { HlodProxies } from "../../hlod/proxies";
 import { meshBounds } from "../../visibility/bounds";
@@ -146,6 +147,13 @@ interface Rows {
   readonly sources: (readonly ModelMesh[])[];
   /** Every row made and written. */
   made: boolean;
+}
+
+/** The submeshes of `rows`' draws: a part draws each mesh of its row's model. */
+function partsOf(rows: Rows): number {
+  let parts = 0;
+  for (const meshes of rows.sources) for (const mesh of meshes) parts += submeshRows(mesh);
+  return parts;
 }
 
 interface Block {
@@ -245,6 +253,8 @@ export class StaticBlockRows implements StaticBlockSink {
   private readonly said = [new Set<number>(), new Set<number>(), new Set<number>()] as const;
   /** Drawables and block rows held (made or to be made). */
   private drawables = 0;
+  /** The submeshes those draw: {@link partsHeld}. */
+  private submeshes = 0;
   private blockRows = 0;
   /** The render origin the block rows' bounds were written for. */
   private readonly origin = new Float64Array(3);
@@ -338,6 +348,7 @@ export class StaticBlockRows implements StaticBlockSink {
     const rows: Rows = { parts: [], layers: [], matrices: new Float64Array(parts * 16), sources, made: false };
     for (let r = 0; r < add.rows; r++) this.addRow(rows, add, statics, r);
     this.drawables += rows.parts.length;
+    this.submeshes += partsOf(rows);
     this.blockRows += rows.layers.length;
     // the table has no rows until it is asked for some (P13)
     this.host.reserve(STATIC_BLOCK.id, rows.layers.length);
@@ -418,6 +429,10 @@ export class StaticBlockRows implements StaticBlockSink {
   /** Drawables and block rows the blocks hold (made or to be made). */
   get drawablesHeld(): number {
     return this.drawables;
+  }
+  /** The submeshes of those drawables' meshes, a drawable's each time: the rows they have in a caster list. */
+  get partsHeld(): number {
+    return this.submeshes;
   }
   get blockRowsHeld(): number {
     return this.blockRows;
@@ -526,7 +541,7 @@ export class StaticBlockRows implements StaticBlockSink {
     this.warming.length = 0;
     for (const cells of this.said) cells.clear();
     this.draws.forget();
-    this.drawables = this.blockRows = 0;
+    this.drawables = this.submeshes = this.blockRows = 0;
     this.proxies = null;
   }
 
@@ -667,6 +682,7 @@ export class StaticBlockRows implements StaticBlockSink {
       l.handle = 0;
     }
     this.drawables -= b.parts.length;
+    this.submeshes -= partsOf(b);
     this.blockRows -= b.layers.length;
   }
 }

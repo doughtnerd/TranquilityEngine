@@ -278,9 +278,11 @@ class LightRows implements RowWriter {
    *   submesh: the core sizes the shadow passes' draw lists from these rows). A list that finds its table full is
    *   cut short, and the core says so once and draws its layer again rather than keep it (`render-core/src/casters`),
    *   but with this room none is;
-   * - the **caster feed** the cascade cache reads (`Capacities.casters`: the planner's lists of changed and moving
-   *   boxes): two boxes an instance of the casters' list (a still caster that moved: where it stood and where it
-   *   stands). With less, every change is an overflow and the cache draws every cascade again.
+   * - the **caster feed** (`Capacities.casters`), twice over: the cascade cache's lists of changed and moving boxes take
+   *   two an instance of the casters' list (a still caster that moved: where it stood and where it stands; with less,
+   *   every change is an overflow and the cache draws every cascade again), and the caster list the virtual shadow maps
+   *   draw takes a row a submesh of each instance, whose ids are given out again a frame after they come back, so a
+   *   frame that exchanges every caster holds two sets. A caster with no row casts nothing.
    * Capacities only grow (`CoreHost.beginFrame` keeps the largest asked), so a steady frame reserves nothing new.
    *
    * And the frames a caster stays a mover after it last moved (`settle_frames`, ADR 0741's rule: `CASTER_SETTLE_FRAMES`,
@@ -306,7 +308,7 @@ class LightRows implements RowWriter {
     const instances = Math.max(room.instances, capacities.drawables), draws = Math.max(room.draws, capacities.batches);
     capacities.instances += instances * (1 + views);
     capacities.ranges += draws * (1 + 2 * views);
-    capacities.casters = Math.max(capacities.casters, 2 * instances);
+    capacities.casters = Math.max(capacities.casters, 2 * Math.max(instances, room.casters));
   }
 
   write(): void {

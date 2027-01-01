@@ -45,6 +45,7 @@
  * proxy is decoded or dropped (`HlodProxies.version`).
  */
 import type { World } from "../../../core/World";
+import { submeshRows } from "../../../scene/modelRows";
 import type { ModelMesh } from "../../../scene/models";
 import { hlodProxiesOf, type HlodProxies, type HlodProxyDecoded } from "../../hlod/proxies";
 import { BATCH_FLAGS, DRAWABLE_FLAGS, OCCLUSION_ROLE_PROXY, STATIC_BLOCK, STATIC_BLOCK_FLAGS } from "../abi";
@@ -113,6 +114,8 @@ export class HlodRows {
   private proxies: HlodProxies | null = null;
   private version = -1;
   private drawables = 0;
+  /** The submeshes those draw: {@link partsHeld}. */
+  private submeshes = 0;
   private blockRows = 0;
   /** The render origin the block rows were written for. */
   private readonly origin = new Float64Array(3);
@@ -178,6 +181,11 @@ export class HlodRows {
   /** The drawables of the proxies held, made or not. */
   get drawablesHeld(): number {
     return this.drawables;
+  }
+
+  /** The submeshes of those drawables' meshes: the rows they have in a caster list. */
+  get partsHeld(): number {
+    return this.submeshes;
   }
 
   /** Room for the rows held: the drawables (beside `others`) and the block rows (beside `otherBlocks`). */
@@ -255,7 +263,7 @@ export class HlodRows {
     this.draws.forget();
     this.proxies = null;
     this.version = -1;
-    this.drawables = this.blockRows = 0;
+    this.drawables = this.submeshes = this.blockRows = 0;
   }
 
   private hold(proxy: HlodProxyDecoded): Entry {
@@ -278,6 +286,7 @@ export class HlodRows {
     matrix[13] = header.origin[1];
     matrix[14] = header.origin[2];
     this.drawables += meshes.length;
+    for (let i = 0; i < meshes.length; i++) this.submeshes += submeshRows(meshes[i]!);
     this.blockRows++;
     this.host.reserve(STATIC_BLOCK.id, 1); // the table has no rows until it is asked for some (P13)
     const entry: Entry = { proxy, draws, handles, occluders, sortIds, matrix, block: 0, made: false, stage: Stage.Sending, mark: 0, shown: false, fade: NaN };
@@ -376,6 +385,7 @@ export class HlodRows {
     }
     if (e.block !== 0) host.free(STATIC_BLOCK.id, e.block);
     this.drawables -= e.handles.length;
+    for (let i = 0; i < e.proxy.meshes.length; i++) this.submeshes -= submeshRows(e.proxy.meshes[i]!);
     this.blockRows--;
     this.entries[h] = null;
   }

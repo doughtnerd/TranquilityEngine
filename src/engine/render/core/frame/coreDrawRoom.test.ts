@@ -136,12 +136,19 @@ async function frames(s: CoreSurface, world: World, n: number): Promise<CoreDraw
   return draws;
 }
 
+/** The last of `world`'s frames on `s` once it is drawn: 14, and on a busy machine as many more as its pipelines take. */
+async function settled(s: CoreSurface, world: World): Promise<CoreDraw[]> {
+  let draws = await frames(s, world, 14);
+  for (let i = 0; i < 300 && !(host!.diagnostics().pipelinesSettled && of(draws, PASS_NAME_GEOMETRY).length > 0); i++) draws = await frames(s, world, 1);
+  return draws;
+}
+
 /** The draws of a frame of the World once its pipelines are ready. */
 async function drawn(): Promise<CoreDraw[]> {
   const world = World.require();
   const s = (surface = new CoreSurface(fakeDom(), world.settings, "runtime", { device: "null" }));
   expect(await s.started).toBe(true);
-  return frames(s, world, 14);
+  return settled(s, world);
 }
 
 /**
@@ -185,7 +192,7 @@ describe("room for the draws of batches that share a mesh of several submeshes",
     expect(await s.started).toBe(true);
     // until the colour pass draws its meshes (as soon as without the cull: its kernels wait for the picture's pipelines)
     let draws: CoreDraw[] = [];
-    for (let i = 0; i < 12 && of(draws, PASS_NAME_COLOUR).length === 0; i++) draws = await frames(s, world, 1);
+    for (let i = 0; i < 300 && of(draws, PASS_NAME_COLOUR).length === 0; i++) draws = await frames(s, world, 1);
     draws = await frames(s, world, 2);
     // each submesh of each batch is a range of its own: a region of the cull's records each, bound by its own group,
     // and a draw in each pass whose count the null device does not log (the arguments are the GPU's)
@@ -213,7 +220,7 @@ describe("room for the draws of batches that share a mesh of several submeshes",
     expect(await s.started).toBe(true);
     // the first frames draw every cascade (nothing is kept yet): the two casting batches, a draw a submesh, a cascade
     let most = 0;
-    for (let i = 0; i < 14; i++) most = Math.max(most, shadows(await frames(s, world, 1)).length);
+    for (let i = 0; i < 300 && (i < 14 || most === 0); i++) most = Math.max(most, shadows(await frames(s, world, 1)).length);
     const cascades = Graphics.tier.shadowCascades;
     expect(cascades).toBeGreaterThan(1);
     expect(most).toBe(cascades * 2 * PARTS);
@@ -253,7 +260,7 @@ describe("a list cut short all the same (a feed that counts less than it asks to
     surface!.releaseWorld();
     warned.length = 0;
     miscount = (capacities) => (capacities.instances = 2); // two left out, fewer than the three said of the World before
-    await frames(surface!, World.require(), 14);
+    await settled(surface!, World.require());
     expect(reported()).toEqual([expect.stringContaining("the passes' instance streams were cut short: 2 instances were left out")]);
   });
 
@@ -294,8 +301,8 @@ describe("room for the instances of rows that crossfade", () => {
     await drawn();
     // the camera's list, the casters' list and a list a cascade, six instances each
     expect(host!.sent.instances).toBe((1 + 1 + Graphics.tier.shadowCascades) * (3 + 2 + 1));
-    // and the caster feed: two boxes an instance of the casters' list
-    expect(host!.sent.casters).toBe(2 * (3 + 2 + 1));
+    // and the caster feed, twice: a row a submesh of each of those, and a cube's six faces are one each
+    expect(host!.sent.casters).toBe(2 * 6 * (3 + 2 + 1));
     expect(reported()).toEqual([]);
   });
 
