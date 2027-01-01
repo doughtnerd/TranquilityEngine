@@ -2938,3 +2938,11 @@ their own entries above.
     of wasm in the place of 61. A file that fails to load turns its module off until the page is loaded again. K121 was found on the merge.
   - For the laptop: `manylights3d` on `High` and on `EveryLight` (no black pixels, no speckle, the same mean brightness;
     `frame.sampledLights` 64), `graphdecals3d`, `decals3d` unchanged, a browser's load of the four files, the time of `colour` and `scatter`.
+- **The joined steps on the laptop (2027-01-01).** First run at `17b5624e5`: every kernel file refused (K124). At `1adf4010d`:
+  - `manylights3d`: 64 lights sampled, no light, chain or buffer left out, no black pixel, no block; 1.35 levels from Babylon, 4.7 % over 8,
+    of which the glass and the coat's highlights are most (CM5, D4, both said by name). Between two frames the core differs by 0.68 levels,
+    1.0 % over 8, Babylon with its TAA by 0.76 and 1.6 %. The brightness is that of `EveryLight`, by eye. With the pass the post has its
+    shadow at the right, which the maps' budget leaves out.
+  - `graphdecals3d`: K83's row. `decals3d`: 2.1 levels, 3.8 % over 8; the core's two frames are equal.
+  - With the kernels fetched, `clustershadows3d` 1.13 and 1.22 levels (0.2 and 0.6 % over 8) and `shadows3d` 1.30 (1.1 %), as with them linked.
+  - Not run yet: an orthographic camera with a graph's decal, the compile times of `colour` and `scatter`.
