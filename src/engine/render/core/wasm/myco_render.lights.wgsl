@@ -3590,7 +3590,7 @@ struct MlVsmParams {
 }
 @group(0) @binding(6) var<storage, read> vsmMaps: array<VsmMap>;
 @group(0) @binding(7) var<storage, read_write> requests: array<atomic<u32>>;
-@group(0) @binding(8) var<storage, read> vsmTrace: MlVsmParams;
+@group(0) @binding(8) var<uniform> vsmTrace: MlVsmParams;
 var<private> mlVsmFootprintScale: f32 = 1.0;
 fn mlVsmFootprint(p: vec3f) -> f32 {
   let z = max((params.view * vec4f(p, 1.0)).z, 0.0);
@@ -3644,7 +3644,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) grou
 @group(0) @binding(10) var<storage, read> vsmItems: array<VsmItem>;
 @group(0) @binding(11) var vsmStaticPool: texture_depth_2d;
 @group(0) @binding(12) var vsmCompositePool: texture_depth_2d;
-@group(0) @binding(13) var<storage, read> vsmTrace: MlVsmParams;
+@group(0) @binding(13) var<uniform> vsmTrace: MlVsmParams;
 fn mlVsmStored(m: u32, mip: i32, clip: vec4f) -> vec2f {
   let ndc = clip.xy / clip.w;
   for (var k = mip; k < 8; k = k + 1) {
@@ -3915,7 +3915,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) grou
 @group(0) @binding(8) var<storage, read> vsmItems: array<VsmItem>;
 @group(0) @binding(9) var vsmStaticPool: texture_depth_2d;
 @group(0) @binding(10) var vsmCompositePool: texture_depth_2d;
-@group(0) @binding(11) var<storage, read> vsmTrace: MlVsmParams;
+@group(0) @binding(11) var<uniform> vsmTrace: MlVsmParams;
 @compute @workgroup_size(64)
 fn main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) groups: vec3u) {
   let i = gid.x + gid.y * groups.x * 64u;
