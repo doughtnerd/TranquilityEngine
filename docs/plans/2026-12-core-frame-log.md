@@ -2986,8 +2986,10 @@ their own entries above.
 - **K126, K129, K130 and K131 built.** Two lessons. Two tests of the screen's march said that a ray behind a surface is clear: the fault was
   written down as the rule, so each passed. And K131 looked like noise (flecks) but was a missing shadow: the picture with the feature off
   said so at once. Look at that first.
-- **K131 was not the missing shadow; K133 is.** The laptop at `e0a8740e9`: no flecks from the sun on `lod-paused` (K126), no speckles and no
-  blobs in the fog on `many-lights` (K129, K130), and still no shadow of a ceiling lamp. The pages were right and the lookup was right when
-  run on the CPU, whole, with made-up inputs. The same text with the same inputs in an empty page on the laptop's GPU was wrong: the
-  compiler for Direct3D 12 had lost a `return` inside a loop inside a loop. Lesson: when a kernel is right on paper, run it alone on the
-  GPU with inputs whose answer is known, before looking further at what feeds it. `many_lights_rays.rs` now refuses the shape.
+- **K131 was not the missing shadow; K133 is, and it is open.** The laptop at `e0a8740e9`: no flecks from the sun on `lod-paused` (K126),
+  no speckles and no blobs in the fog on `many-lights` (K129, K130), and still no shadow of a ceiling lamp. The pages were right and the
+  lookup was right when run on the CPU, whole, with made-up inputs. The same text with the same inputs in an empty page on the laptop's GPU
+  was wrong. A `return` inside a loop inside a loop was blamed and taken out (`323665352`); at `7cf8bc0af` the answer is as wrong as before.
+  The kernel is right there with the older shader compiler and with the optimiser off, and the optimised output reads right, so the fault
+  looks to be in the driver's compile of it. Lesson: a kernel that is right on paper is worth running alone on the GPU with inputs whose
+  answer is known, and a cause is only a guess until the fix has been seen there; this one was written down as found before that.

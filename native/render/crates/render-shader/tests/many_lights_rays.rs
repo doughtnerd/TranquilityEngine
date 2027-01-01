@@ -1,13 +1,10 @@
 //! Many lights' shadow rays (`render-core/src/kernels/lights.wgsl`, made from `src/engine/render/manyLights`) in a light's
 //! virtual shadow map: the whole tracing kernel's own text, run by naga's evaluator (`kernel_eval`), for a pixel of a floor
-//! under a spot light; and the one shape of loop that a graphics driver gets wrong, which no evaluator shows.
+//! under a spot light. A graphics driver can still get the same text wrong (K133), which no evaluator shows.
 
 mod kernel_eval;
 
-use std::collections::HashSet;
-
 use kernel_eval::{kernel_text, word, Evaluator};
-use naga::{Block, Function, Handle, Module, Statement};
 
 const TEXT: &str = include_str!("../../render-core/src/kernels/lights.wgsl");
 const KERNELS: &str = include_str!("../../render-core/src/kernels/lights.rs");
@@ -109,68 +106,4 @@ fn a_ray_to_a_lamp_is_blocked_by_what_its_map_holds_between() {
 fn a_ray_to_a_lamp_without_a_map_goes_through_the_distance_field() {
     assert_eq!(traced(0.3, None, 0.0, true), (FIELD, true));
     assert_eq!(traced(0.3, None, 0.0, false), (FIELD, false));
-}
-
-/// The functions that return from inside a loop and, in that loop, call one that does so too.
-fn returns_in_loops_of_loops(module: &Module) -> Vec<String> {
-    /// Every block in `block`, itself the first, and whether it is in a loop.
-    fn blocks<'a>(block: &'a Block, looped: bool, out: &mut Vec<(&'a Block, bool)>) {
-        out.push((block, looped));
-        for statement in block {
-            match statement {
-                Statement::Block(inner) => blocks(inner, looped, out),
-                Statement::If { accept, reject, .. } => [accept, reject].map(|inner| blocks(inner, looped, out)).into_iter().collect(),
-                Statement::Switch { cases, .. } => cases.iter().for_each(|case| blocks(&case.body, looped, out)),
-                Statement::Loop { body, continuing, .. } => [body, continuing].map(|inner| blocks(inner, true, out)).into_iter().collect(),
-                _ => {}
-            }
-        }
-    }
-    let looped = |function: &Function, found: &mut dyn FnMut(&Statement)| {
-        let mut all = Vec::new();
-        blocks(&function.body, false, &mut all);
-        all.iter().filter(|(_, looped)| *looped).flat_map(|(block, _)| block.iter()).for_each(found);
-    };
-    let returns = |function: &Function| {
-        let mut any = false;
-        looped(function, &mut |statement| any |= matches!(statement, Statement::Return { .. }));
-        any
-    };
-    let early: HashSet<Handle<Function>> = module.functions.iter().filter(|(_, f)| returns(f)).map(|(at, _)| at).collect();
-    let mut out = Vec::new();
-    for (_, function) in module.functions.iter().filter(|(at, _)| early.contains(at)) {
-        let mut calls = false;
-        looped(function, &mut |statement| {
-            calls |= matches!(statement, Statement::Call { function, .. } if early.contains(function));
-        });
-        if calls {
-            out.push(function.name.clone().unwrap_or_default());
-        }
-    }
-    out
-}
-
-/// K133: on Direct3D 12 the rays' lookup answered "nothing between" whatever the map held: it returned from inside its
-/// loop, and so did the lookup it called there. A loop is left by `break`, with what was found in a variable. The march of
-/// the distance field has the shape too and was seen to answer right on that machine.
-#[test]
-fn no_kernel_returns_from_a_loop_that_calls_one_that_does() {
-    const ALL: [(&str, &str); 4] = [
-        (KERNELS, TEXT),
-        (include_str!("../../render-core/src/kernels/gi.rs"), include_str!("../../render-core/src/kernels/gi.wgsl")),
-        (include_str!("../../render-core/src/kernels/vsm.rs"), include_str!("../../render-core/src/kernels/vsm.wgsl")),
-        (include_str!("../../render-core/src/kernels/field.rs"), include_str!("../../render-core/src/kernels/field.wgsl")),
-    ];
-    let mut seen = 0;
-    for (kernels, text) in ALL {
-        for name in kernels.lines().filter_map(|line| line.strip_prefix("pub const ")?.strip_suffix(": Kernel = Kernel {")) {
-            let code = kernel_text(kernels, text, name);
-            let module = naga::front::wgsl::parse_str(&code).unwrap_or_else(|e| panic!("{name}: {}", e.emit_to_string(&code)));
-            let mut found = returns_in_loops_of_loops(&module);
-            found.retain(|function| !["fieldMarchHit", "fieldMarchShadow"].contains(&function.as_str()));
-            assert!(found.is_empty(), "{name}: {found:?}");
-            seen += 1;
-        }
-    }
-    assert!(seen > 80, "{seen} kernels");
 }
