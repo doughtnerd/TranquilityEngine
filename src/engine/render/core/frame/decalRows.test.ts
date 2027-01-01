@@ -5,9 +5,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import { Assets, DecalProjector, Engine, GameObject, Material, SceneManager } from "../../../../myco";
 import { srgbToLinear } from "../../../core/colorSpace";
+import { Color } from "../../../core/math";
 import { World } from "../../../core/World";
 import { steadyAllocations } from "../../../tests/allocationProfile";
 import { Camera } from "../../camera";
+import { Light } from "../../components";
 import type { DecalBatch, DecalLook } from "../../decals";
 import { Graphics } from "../../Graphics";
 import {
@@ -29,6 +31,7 @@ import { HANDLE_INDEX_MASK } from "../MeshWriter";
 import { image } from "./coreReach.testSupport";
 import { CoreSurface } from "./CoreSurface";
 import { decalRows } from "./decalRows";
+import { lightRows } from "./lightRows";
 import { decalsOf } from "./decalService";
 import { registerRowWriter, type RowWriter } from "./hooks";
 import { FIRST_SHADER_ID } from "./shaderRegistry";
@@ -434,6 +437,25 @@ describe("a shader graph or a shader asset", () => {
     Material._resetShared();
     frame();
     expect(only().values).toContain(0.125);
+  });
+
+  it("writes the main light into the block of one that reads it, and again when it moves (R120)", async () => {
+    offs.push(registerRowWriter(() => lightRows));
+    // the surface's writers are those registered when it starts
+    surface.dispose();
+    surface = new CoreSurface(fakeDom(), World.require().settings, "runtime", { device: "null" });
+    expect(await surface.started).toBe(true);
+    files["sun.shader.json"] = { format: "myco.shader@1", target: "lit", wgsl: { code: "fn surface(s: MycoSurfaceInput, out: ptr<function, MycoSurface>) {\n  (*out).baseColor = uniforms.uMycoMainLightColor;\n}" } };
+    projector(0, { material: "sun.shader.json" });
+    await frames();
+    // the two vec3f, on 16 bytes each; with no directional light the default sun's, white
+    expect(only().values.slice(4, 7)).toEqual([1, 1, 1]);
+    const node = GameObject.create("sun");
+    node.addBehavior(Light as never, { type: "directional", intensity: 2, color: new Color(0, 1, 0, 1) } as never);
+    await frames(2);
+    // unturned it shines along +Z, so the way to it is -Z
+    expect([...only().values.slice(0, 3), ...only().values.slice(4, 7)].map((v) => v + 0)).toEqual([0, 0, -1, 0, 2, 0]);
+    expect(decals()[0]!.shown).toBe(true);
   });
 
   it("is refused by its name, once, and shows nothing while it can't be compiled; then draws", async () => {

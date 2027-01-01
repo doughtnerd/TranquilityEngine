@@ -1,41 +1,29 @@
 //@@ model default
 //@@ keywords
 //@@ values 0
+//@@ value mycoMainLightWay vec3f
+//@@ value mycoMainLightShine vec3f
 //@@ slot vertex.definitions
 // Myco shader graph
 fn mycoMainLightDirection() -> vec3f {
-  return normalize(mycoOldMainLightDir);
+  return normalize(mycoMainLightToward());
 }
 fn mycoMainLightColor() -> vec3f {
-  return mycoOldMainLightColor;
+  return mycoMainLightRadiance();
+}
+fn mycoMainLightToward() -> vec3f {
+  return plugin.myco_graph.mycoMainLightWay;
+}
+fn mycoMainLightRadiance() -> vec3f {
+  return plugin.myco_graph.mycoMainLightShine;
 }
 fn mycoFaceNormal(n: vec3f) -> vec3f {
   let length2 = dot(n, n);
   return select(n * inverseSqrt(length2), vec3f(0.0), length2 == 0.0);
 }
-var<private> mycoOldMainLightDir: vec3f;
-var<private> mycoOldMainLightColor: vec3f;
-fn mycoMainLightToward() -> vec3f {
-#if defined(TEMPLATE_COLOUR)
-  if (lighting.counts.y != 0u) {
-    return normalize(-lighting.suns[0].direction.xyz);
-  }
-#endif
-  return normalize(vec3f(4.0, 10.0, -6.0));
-}
-fn mycoMainLightRadiance() -> vec3f {
-#if defined(TEMPLATE_COLOUR)
-  if (lighting.counts.y != 0u) {
-    return lighting.suns[0].radiance.rgb;
-  }
-#endif
-  return vec3f(1.0);
-}
 var<private> mycoGraphMetalRough: vec2f;
 var<private> mycoGraphEmission: vec3f;
 //@@ slot albedoBlock
-mycoOldMainLightDir = mycoMainLightToward();
-mycoOldMainLightColor = mycoMainLightRadiance();
 var m1_out: vec3f = mycoMainLightDirection();
 var mOut_baseColor: vec3f = m1_out;
 var mOut_alpha: f32 = 1.0;

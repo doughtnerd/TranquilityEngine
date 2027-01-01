@@ -183,6 +183,7 @@ import {
 } from "./materialResolvers";
 import { coreBuffers } from "../coreBuffers";
 import { nameMaterialRows } from "../errorWords";
+import { mainLightOf } from "./mainLight";
 import { MaterialBlocks } from "./materialBlocks";
 import { materialTextures } from "./materialTextures";
 import { SettingsCopy, SLOT_PARTS, slotLayers, slotNumber, slotValue } from "./materialValues";
@@ -344,6 +345,9 @@ interface Row {
   readonly entry: Entry | null;
   /** A texture it names had no handle when last written. */
   waiting: boolean;
+  /** Its block holds the main light as last written, and it is in {@link MaterialRows.lit}. */
+  lit: boolean;
+  listed: boolean;
   /** It has values of its own, and their block (`materialBlocks.ts`; 0: none, or the core gave it none). */
   valued: boolean;
   block: number;
@@ -491,6 +495,9 @@ class MaterialRows implements RowWriter, MaterialRuns {
   private readonly orphans: Entry[] = [];
   /** Rows that waited for a texture when last written. */
   private waiting = 0;
+  /** The rows whose block holds the main light, and its version they were last written at. */
+  private readonly lit: Row[] = [];
+  private mainLightSeen = 0;
   private assets = -1;
   private texturesSeen: number;
   private remadeSeen = 0;
@@ -676,6 +683,8 @@ class MaterialRows implements RowWriter, MaterialRuns {
         surface: surfaces[j]!,
         entry: this.entryOfKey(paths[j] ?? ""),
         waiting: false,
+        lit: false,
+        listed: false,
         valued: false,
         block: 0,
         held: noTextures(),
@@ -706,6 +715,22 @@ class MaterialRows implements RowWriter, MaterialRuns {
 
   sync(): void {
     this.frame++;
+  }
+
+  /** Writes the rows that hold the main light again when it moved, and drops those that no longer do. */
+  private followMainLight(): void {
+    const version = mainLightOf(this.context.host).version;
+    if (version === this.mainLightSeen) return;
+    this.mainLightSeen = version;
+    const list = this.lit;
+    let kept = 0;
+    for (let i = 0; i < list.length; i++) {
+      const row = list[i]!;
+      if (this.byHandle.get(row.handle) === row && row.lit) this.writeRow(row);
+      if (this.byHandle.get(row.handle) === row && row.lit) list[kept++] = row;
+      else row.listed = false;
+    }
+    list.length = kept;
   }
 
   /** The frame's step: the rows of the materials that changed, and of the textures that arrived. */
@@ -761,6 +786,7 @@ class MaterialRows implements RowWriter, MaterialRuns {
       if (this.entries.get(entry.key) === entry) this.rewrite(entry);
     }
     this.dirtied = 0;
+    this.followMainLight();
     const version = this.textures.version;
     if (version !== this.texturesSeen) {
       this.texturesSeen = version;
@@ -1260,7 +1286,13 @@ class MaterialRows implements RowWriter, MaterialRuns {
     if (entry !== null && resolver === null && entry.layers) said.warnOnce("physicalMaterials");
     if (entry !== null && entry.slotValues !== null) this.applySlot(entry, surface, resolver !== null);
     let waiting = this.takingWaits;
+    out.mainLight = false;
     if (resolver !== null && resolver.write(entry!, surface, out, this.take, this.context.host)) waiting = true;
+    row.lit = Boolean(out.mainLight);
+    if (row.lit && !row.listed) {
+      row.listed = true;
+      this.lit.push(row);
+    }
     this.blockEnd = Math.min(out.blockBytes, MATERIAL_BLOCK_BYTES);
     this.takingWaits = false;
     this.lay(entry !== null ? entry.laid : this.surfaceLaid, entry ?? SURFACE_SOURCE);

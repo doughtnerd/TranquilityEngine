@@ -18,21 +18,18 @@ const REWRITES: Readonly<Record<string, string>> = {
   "scene.vEyePosition": "vec4f(mycoEye(), -1.0)",
   "fragmentInputs.vPositionW": "mycoOldPosW",
   "fragmentInputs.vNormalW": "mycoOldNormalW",
-  "uniforms.uMycoMainLightDir": "mycoOldMainLightDir",
-  "uniforms.uMycoMainLightColor": "mycoOldMainLightColor",
+  "uniforms.uMycoMainLightDir": "mycoMainLightToward()",
+  "uniforms.uMycoMainLightColor": "mycoMainLightRadiance()",
   finalWorld: "mycoOldWorld",
 };
 
 /**
  * The variables the rewritten code reads: each one's type, the old name it stands for, the stage that fills it and what
- * with. **The main light** is the surface's alone, as the light is: the lights are bound to the colour pass's fragment
- * stage, so vertex code that reads it is refused by name (`graphPlacement.ts`).
+ * with.
  */
 export const OLD_VALUES: readonly { readonly name: string; readonly old: string; readonly type: string; readonly stage: "vertex" | "surface"; readonly from: string }[] = [
   { name: "mycoOldPosW", old: "fragmentInputs.vPositionW", type: "vec3f", stage: "surface", from: "surface.pos_w" },
   { name: "mycoOldNormalW", old: "fragmentInputs.vNormalW", type: "vec3f", stage: "surface", from: "surface.normal_w" },
-  { name: "mycoOldMainLightDir", old: "uniforms.uMycoMainLightDir", type: "vec3f", stage: "surface", from: "mycoMainLightToward()" },
-  { name: "mycoOldMainLightColor", old: "uniforms.uMycoMainLightColor", type: "vec3f", stage: "surface", from: "mycoMainLightRadiance()" },
   { name: "mycoOldWorld", old: "finalWorld", type: "mat4x4f", stage: "vertex", from: "mycoWorldMatrix(vertex.instance)" },
 ];
 
