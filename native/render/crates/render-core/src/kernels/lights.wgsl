@@ -3762,28 +3762,30 @@ fn main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) grou
 @group(0) @binding(13) var<uniform> vsmTrace: MlVsmParams;
 fn mlVsmStored(m: u32, mip: i32, clip: vec4f) -> vec2f {
   let ndc = clip.xy / clip.w;
+  var stored = vec2f(0.0, 0.0);
   for (var k = mip; k < 8; k = k + 1) {
     let pages = vsmMipPages(k);
     let x = vsmNdcPage(ndc.x, pages);
     let y = vsmNdcPage(ndc.y, pages);
     let entry = vsmMaps[m].table + u32(vsmLocalEntry(k, x, y));
     let word = vsmPageTable[entry].staticPage;
-    if ((word & (VSM_ALLOCATED | VSM_VALID)) != (VSM_ALLOCATED | VSM_VALID)) {
-      continue;
+    if ((word & (VSM_ALLOCATED | VSM_VALID)) == (VSM_ALLOCATED | VSM_VALID)) {
+      let uv = (ndc * 0.5 + 0.5) * f32(pages) - vec2f(f32(x), f32(y));
+      let texel = clamp(vec2i(floor(vec2f(uv.x, 1.0 - uv.y) * 128.0)), vec2i(0), vec2i(127));
+      let c = vsmPageTable[entry].composite;
+      let composite = c != VSM_NO_PAGE && c < vsmLists[VSM_LIST_COMPOSE].count && vsmItems[vsmLists[VSM_LIST_COMPOSE].first + c].entry == entry;
+      if (composite) {
+        let origin = vec2i(i32(c % vsmTrace.compositeColumns), i32(c / vsmTrace.compositeColumns)) * 128;
+        stored = vec2f(textureLoad(vsmCompositePool, origin + texel, 0), 1.0);
+      } else {
+        let page = word & VSM_PAGE_MASK;
+        let origin = vec2i(i32(page % vsmTrace.staticColumns), i32(page / vsmTrace.staticColumns)) * 128;
+        stored = vec2f(textureLoad(vsmStaticPool, origin + texel, 0), 1.0);
+      }
+      break;
     }
-    let uv = (ndc * 0.5 + 0.5) * f32(pages) - vec2f(f32(x), f32(y));
-    let texel = clamp(vec2i(floor(vec2f(uv.x, 1.0 - uv.y) * 128.0)), vec2i(0), vec2i(127));
-    let c = vsmPageTable[entry].composite;
-    let composite = c != VSM_NO_PAGE && c < vsmLists[VSM_LIST_COMPOSE].count && vsmItems[vsmLists[VSM_LIST_COMPOSE].first + c].entry == entry;
-    if (composite) {
-      let origin = vec2i(i32(c % vsmTrace.compositeColumns), i32(c / vsmTrace.compositeColumns)) * 128;
-      return vec2f(textureLoad(vsmCompositePool, origin + texel, 0), 1.0);
-    }
-    let page = word & VSM_PAGE_MASK;
-    let origin = vec2i(i32(page % vsmTrace.staticColumns), i32(page / vsmTrace.staticColumns)) * 128;
-    return vec2f(textureLoad(vsmStaticPool, origin + texel, 0), 1.0);
   }
-  return vec2f(0.0, 0.0);
+  return stored;
 }
 fn traceVirtualShadow(light: u32, origin: vec3f, goal: vec3f) -> MlTrace {
   let row = lights[light];
@@ -3811,19 +3813,20 @@ fn traceVirtualShadow(light: u32, origin: vec3f, goal: vec3f) -> MlTrace {
   let dir = toGoal / distance;
   let jitter = mlVsmJitter(goal);
   let steps = max(vsmTrace.steps, 1u);
+  var blocked = 0.0;
   for (var s = 0u; s < steps; s = s + 1u) {
     let w = origin + dir * vsmRayStep(s, steps, jitter, reach.x, reach.y);
     let m = u32(vsmLocalMap(first, kind, w - row.position));
     let clip = vsmMaps[m].toLight * vec4f(w, 1.0);
-    if (!mlVsmInMap(clip)) {
-      continue;
-    }
-    let stored = mlVsmStored(m, mip, clip);
-    if (stored.y > 0.5 && vsmRayBlocked(clip.z / clip.w, stored.x)) {
-      return MlTrace(1.0, true);
+    if (mlVsmInMap(clip)) {
+      let stored = mlVsmStored(m, mip, clip);
+      if (stored.y > 0.5 && vsmRayBlocked(clip.z / clip.w, stored.x)) {
+        blocked = 1.0;
+        break;
+      }
     }
   }
-  return MlTrace(0.0, true);
+  return MlTrace(blocked, true);
 }
 @group(0) @binding(14) var fieldClipmap0: texture_3d<f32>;
 @group(0) @binding(15) var fieldClipmap1: texture_3d<f32>;
