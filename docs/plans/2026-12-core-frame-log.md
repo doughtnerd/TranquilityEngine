@@ -3088,3 +3088,8 @@ their own entries above.
   probe filter with the hit distance clamped, and a flat mean of ten frames. Built so; the places of probes and rays step evenly over the frames, which
   took a third of the noise. In the simulation: after anti-aliasing 0.86 of a level of unrest at 64 rays and 1.7 at 32 (0.7 to 0.8 before), a lamp out
   fades evenly. Checks: 174 Vitest tests, 51 Rust tests, one typecheck, `--check`, 23 GI kernels through Tint, no messages. The laptop decides.
+- **The two gathers side by side on the laptop (2027-01-02, `d8603ff46` against K143's; `gi3d`, 1920 by 1080, two rounds each).** The pass takes 23.2 ms at
+  `medium` and 27.4 at `high`, 22.1 and 26.9 before: 2 to 5 % more. Fading is right at last: no patch when the lamp goes out. But ten frames leave
+  too much without anti-aliasing: pixels that stray over 5 levels in 300 frames are 16,900 of 921,600 at `medium` and 11,800 at `high`, 650 and 470
+  before, round the lamp, under the ceiling and where things touch. So the mean is twenty frames until the core draws TAA (D10′). Simulated, raw: 0.95 of a level
+  at 64 rays (0.8 before) and 1.7 at 32, and a fifth of a lamp's light is left after 32 frames. Checks as for the step before, all passed.
