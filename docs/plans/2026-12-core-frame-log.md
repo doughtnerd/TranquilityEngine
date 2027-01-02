@@ -3059,3 +3059,7 @@ their own entries above.
   through Tint with the known messages only. The one failure was the test of `pageFrame.test.ts` that a steady frame allocates nothing, which failed
   3 times in 10 before these fixes too: V8's sampler charges its functions some 1,900 bytes a sample however many frames run, and the test's 200 frames
   allowed 1,600. It samples 1,000 frames now, at the same 8 bytes a frame: 10 of 10 pass, and one small object a frame still fails it.
+- **The laptop's run of K140 and K141 (2027-01-02, `823b32a9d`).** `gi-still`, `gi-still-high` and `gi-panel`, no page errors. K140 holds: `medium` came down
+  to near `high`, which did not change. (The levels' brightness written down for K136 to K139 came by another measure; row K140 has both by one.) K141
+  does not: the worst spot on the back wall as the panel passes stands out by 5.2 of 255, by 5.6 before. In the simulation jumps fell from 41 to 11
+  frames, so its wall leaves out what makes this one.
