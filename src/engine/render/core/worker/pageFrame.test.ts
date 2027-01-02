@@ -268,19 +268,20 @@ describe("the page half of a World drawn in a worker, through the page-side modu
       };
       for (let i = 0; i < 400; i++) frame();
       expect(uploads).toBe(0); // the cubes' mesh went with the first packet; a steady frame carries none
-      const { builtins, allocated } = await withTiersStill(frame, async () => ({
-        // The packet's copy, in one sample: what the builtins `collect` calls allocate for it (a typed array's
-        // constructor, `subarray`: builtins have no script, so their bytes are their own, under their caller's name). One
-        // sample, because an optimised frame elides a view that does not escape, so a later sample would not see one
-        // made each frame. Only the builtins under `collect`: the entries the sample keeps are those whose caller is
-        // `packetFeed.ts:collect`.
-        builtins: await steadyAllocations(/^$|render\/core\/worker\/packetFeed\.ts/, frame, {
+      // The packet's copy, in one sample: what the builtins `collect` calls allocate for it (a typed array's
+      // constructor, `subarray`: builtins have no script, so their bytes are their own, under their caller's name). One
+      // sample, because an optimised frame elides a view that does not escape, so a later sample would not see one
+      // made each frame. Only the builtins under `collect`: the entries the sample keeps are those whose caller is
+      // `packetFeed.ts:collect`.
+      const builtins = await withTiersStill(frame, () =>
+        steadyAllocations(/^$|render\/core\/worker\/packetFeed\.ts/, frame, {
           frames: 200,
           ignore: /^(?!:[^:]*:[0-9]+ <- packetFeed\.ts:collect:)/,
         }),
-        // The page half's own code, as far as V8 optimised it (as the engine's other zero-allocation tests sample).
-        allocated: await steadyAllocations(/render\/core\/worker\/(packetFeed|pageFrame|pageMeshes|pageUploads)\.ts/, frame, { frames: 200, tries: 40 }),
-      }));
+      );
+      // The page half's own code, as far as V8 optimises it (as the engine's other zero-allocation tests sample). With the
+      // tiers free again: held still, code that a loaded machine had not optimised by then would box its numbers in every try.
+      const allocated = await steadyAllocations(/render\/core\/worker\/(packetFeed|pageFrame|pageMeshes|pageUploads)\.ts/, frame, { frames: 200, tries: 40 });
       expect(builtins).toEqual([]);
       expect(allocated).toEqual([]);
       expect(sent).toBe(n); // every frame sent its packet: the copy ran each time

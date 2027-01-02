@@ -3029,3 +3029,8 @@ their own entries above.
   where a view's gathered light is laid was never written: whether it was new was asked after the chain had used it. Two lessons. `is_new` is to be
   asked before the chain that owns the buffer runs. And the test of fault K106 watched the merges and the probes, not what the light is finally drawn
   with: a test that "it comes back" compares what every buffer holds with what it held before, which found this at once.
+  The full checks at `b754e1367` passed: 2,619 Rust tests, 1,412 modules and 84 kernels through Tint with only the known messages, and all of the
+  named Vitest folders but `pageFrame.test.ts`, whose cause is now known: it held V8's tiers still before it sampled the page's own code, so on a loaded
+  machine code not yet optimised stayed so and boxed its numbers in each of its 40 tries. That sample is now taken with the tiers free: five of five under load.
+- **Why `high` is darker than `medium` in the ball room (K136, open).** A glowing panel lights the World by the voxels it falls on, not by its size:
+  1.4 m² count as 2.28 at `medium` and as 1.28 at `high`.
