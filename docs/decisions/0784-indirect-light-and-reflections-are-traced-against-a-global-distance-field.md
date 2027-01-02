@@ -867,7 +867,7 @@ Exit: `low` on WebGPU; fog and blended surfaces lit by the clipmaps; the first A
 - *Open:* T47 (reflection-probe normalisation) isn't built; the editor menu has no GI-specific reason for disabling the
   views (`drawModeChoices`' `giReason` is wired to nothing yet); the world's `encodeFrame` still allocates about 0.5 KB a
   frame under Vitest (wave 3's `writeFrame`, `placeGrid`); probe priority is still round-robin and stashed bricks' surfaces
-  aren't relit; every constant (`GI_RAY_GUIDE`, thresholds, history lengths, step counts) wants a GPU.
+  aren't relit; every constant (thresholds, history lengths, step counts) wants a GPU.
 
 **Wave 6: detail and the finish:** whichever of cards, emissive lights and capsules G0 and the stations choose, each
 with its own short record or an amendment here; warm-up of both modules' pipelines (0698); the e2e captures, run once

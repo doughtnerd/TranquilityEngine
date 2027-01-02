@@ -3093,3 +3093,6 @@ their own entries above.
   too much without anti-aliasing: pixels that stray over 5 levels in 300 frames are 16,900 of 921,600 at `medium` and 11,800 at `high`, 650 and 470
   before, round the lamp, under the ceiling and where things touch. So the mean is twenty frames until the core draws TAA (D10′). Simulated, raw: 0.95 of a level
   at 64 rays (0.8 before) and 1.7 at 32, and a fifth of a lamp's light is left after 32 frames. Checks as for the step before, all passed.
+- **Lumen's gather stays, at twenty frames (K143; 2027-01-02, `8d05cd281` on the laptop).** Pixels over 5 levels: 2,283 at `medium` and 3,917 at `high`; the back wall
+  is as calm as before the change (568 and 372), what is left is round the lamp. `gi-dim` fades with no patch. Lesson: read how Unreal does a thing
+  before designing one; K114's memory in the probes, K141's and K143's tests for a change were three rounds of mending what Lumen does not have.
