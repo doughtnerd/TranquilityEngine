@@ -248,6 +248,8 @@ export interface FrameInputs extends EnvironmentInputs, FogInputs {
   lodBias?: number;
   /** The share of the canvas' size each way its cameras are drawn at, over 0 to 1 (default 1): the anti-aliasing makes the picture the canvas' size again. */
   drScaleMax?: number;
+  /** What every material's textures are read by past their level, added to what a view takes for being drawn smaller (default 0). */
+  textureMipBias?: number;
   lodFirstLevel?: number;
   shadowDistance?: number;
   tierFlags?: number;
@@ -777,6 +779,7 @@ export class CoreHost {
     s.fullResync = false;
     s.lodBias = s.lodFirstLevel = s.shadowDistance = s.tierFlags = 0;
     s.drScaleMax = 1;
+    s.textureMipBias = 0;
     s.occlusionBuffer = s.occluderBudget = s.occlusionViews = 0;
     s.shadowQuality = s.shadowMapLog2 = s.shadowCascades = s.cascadedLights = s.cascadeLambda = s.cascadeBlend = s.shadowCasterThreshold = 0;
     for (let i = 0; i < 3; i++) s.renderOrigin[i] = clock.origin[i]!;
@@ -939,6 +942,7 @@ export class CoreHost {
     for (let i = 0; i < 3; i++) data.setFloat32(settingsAt + f.clearColor.offset + i * 4, this.clearColor[i]!, true);
     data.setFloat64(settingsAt + f.lodBias.offset, settings.lodBias ?? 0, true);
     data.setFloat32(settingsAt + f.drScaleMax.offset, settings.drScaleMax ?? 1, true);
+    data.setFloat32(settingsAt + f.textureMipBias.offset, settings.textureMipBias ?? 0, true);
     data.setFloat64(settingsAt + f.shadowDistance.offset, settings.shadowDistance ?? 0, true);
     data.setUint8(settingsAt + f.lodFirstLevel.offset, settings.lodFirstLevel ?? 0);
     data.setUint16(settingsAt + f.tierFlags.offset, settings.tierFlags ?? 0, true);

@@ -40,8 +40,10 @@ fn kind_surface(in: VertexOut, front: bool, surface: ptr<function, Surface>) {
     // The pixel in the terrain's own space: x and z across it (the maps and the top-down projection), y for the
     // triplanar projections.
     let local = in.terrain_at;
-    let local_dx = dpdx(local);
-    let local_dy = dpdy(local);
+    // (the view's bias of the levels, as gradients take it)
+    let finer = exp2(view.mip_bias);
+    let local_dx = dpdx(local) * finer;
+    let local_dy = dpdy(local) * finer;
     let at = local.xz;
     let at_dx = local_dx.xz;
     let at_dy = local_dy.xz;

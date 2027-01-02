@@ -8,8 +8,7 @@ use render_shader::geometry::{dither_index, GeometryVariant, DITHER_PERIOD};
 use render_shader::kind::{Hook, Hooks};
 
 /// What only a fading variant's text has.
-const FADE_LINES: [&str; 6] = [
-    "    dither: u32,",
+const FADE_LINES: [&str; 5] = [
     "    @location(8) @interpolate(flat) fade: f32,",
     "    out.fade = bitcast<f32>(instance.tags.y);",
     "fn fade_keeps(pixel: vec2f, fade: f32, index: u32) -> bool {",
@@ -18,7 +17,7 @@ const FADE_LINES: [&str; 6] = [
 ];
 
 /// Those of them that name the fade's own varying.
-const OWN_VARYING: [&str; 3] = [FADE_LINES[1], FADE_LINES[2], FADE_LINES[5]];
+const OWN_VARYING: [&str; 3] = [FADE_LINES[0], FADE_LINES[1], FADE_LINES[4]];
 
 /// A kind that moves the vertex and tests a coverage of its own: a skinned mesh, a GPU-culled batch.
 const KIND: Hooks = Hooks::NONE
@@ -79,11 +78,7 @@ fn only_a_fading_variant_has_the_crossfade_in_both_scene_passes() {
         let packed = variant.has(GeometryVariant::NORMAL_MAP_OBJECT_SPACE);
         for (pass, text) in texts(variant, &Hooks::NONE) {
             for line in FADE_LINES {
-                let wanted = if line.contains("dither: u32") {
-                    fades || variant.has(GeometryVariant::ALPHA_HASHED)
-                } else {
-                    fades && !(packed && OWN_VARYING.contains(&line))
-                };
+                let wanted = fades && !(packed && OWN_VARYING.contains(&line));
                 assert_eq!(text.contains(line), wanted, "{pass} {variant:?}: `{line}`");
             }
             assert_eq!(

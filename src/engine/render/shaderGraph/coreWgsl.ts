@@ -136,6 +136,8 @@ export const FRAME_FUNCTIONS: Readonly<Record<string, string>> = {
   mycoResolution: `fn mycoResolution() -> vec2f {\n${byTemplate("return view.size;", "return vec2f(0.0);")}\n}`,
   mycoEye: `fn mycoEye() -> vec3f {\n${byTemplate("return view.eye.xyz;", "return vec3f(0.0);")}\n}`,
   mycoViewMatrix: `fn mycoViewMatrix() -> mat4x4f {\n${byTemplate("return view.view;", "return mat4x4f();")}\n}`,
+  // A graph's own texture sample: as fine as the pixels shown, where the view is drawn smaller (`view.mip_bias`).
+  mycoGraphSample: `fn mycoGraphSample(map: texture_2d<f32>, map_sampler: sampler, uv: vec2f) -> vec4f {\n${byTemplate("return textureSampleBias(map, map_sampler, uv, view.mip_bias);", "return textureSample(map, map_sampler, uv);")}\n}`,
   // The pixel at a world position, y up from the bottom as Babylon's fragment position runs.
   mycoPixel: `fn mycoPixel(world: vec3f) -> vec2f {\n${byTemplate("let clip = view.view_projection * vec4f(world, 1.0);\n  return (clip.xy / clip.w * 0.5 + 0.5) * view.size;", "return vec2f(0.0);")}\n}`,
   // A kind that places the vertex itself (a crowd) has a matrix of its own (`render_shader::frame::KIND_WORLD`).
@@ -215,7 +217,7 @@ const CORE_LANGUAGE: GraphLanguage = {
   builtin: (stage, b) => (isFrameValue(b) ? FRAME_VALUES_CORE[b] : BUILTINS_CORE[stage][b]),
   uniformName: (index, property) => `uP${index}_${ident(property)}`,
   readUniform: (name) => `${VALUES}.${name}`,
-  sample: sampleWgsl,
+  sample: (texture, uv, stage) => (stage === "fragment" ? `mycoGraphSample(${texture}, ${texture}Sampler, ${uv})` : sampleWgsl(texture, uv, stage)),
   hasHelper: () => true,
   limitedIn: "the render core's frame yet",
 };

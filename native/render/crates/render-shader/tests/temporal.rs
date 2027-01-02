@@ -40,6 +40,8 @@ struct Frame {
 struct Kept {
     light: Vec<[f32; 4]>,
     beside: Vec<[f32; 2]>,
+    /// How long a thin thing is still kept.
+    thin: Vec<f32>,
 }
 
 /// The place in a view `side` pixels wide of a pixel of its target, if it is in it.
@@ -103,7 +105,7 @@ impl Runs {
         let frame = Rc::new(frame.clone());
         // (before the first frame a texture holds anything)
         let side = self.shown;
-        let nothing = Kept { light: vec![[f32::MAX; 4]; side * side], beside: vec![[1.0, 16.0]; side * side] };
+        let nothing = Kept { light: vec![[f32::MAX; 4]; side * side], beside: vec![[1.0, 16.0]; side * side], thin: vec![0.0; side * side] };
         let before = Rc::new(before.cloned().unwrap_or(nothing));
         self.module.textures(move |read: &Read| {
             let texel = [0, 1].map(|k| i64::from(read.at[k] as i32));
@@ -134,8 +136,9 @@ impl Runs {
                     sum.map(f32::to_bits)
                 }
                 6 => {
-                    let [depth, frames] = before.beside[inside()].map(to_half);
-                    [u32::from(depth) | u32::from(frames) << 16, 0, 0, 0]
+                    let [depth, frames] = before.beside[inside()];
+                    let thin = (before.thin[inside()] * 31.5 + 0.5) as u32;
+                    [u32::from(to_half(depth)) | ((frames * 63.0 + 0.5) as u32) << 16 | thin << 26, 0, 0, 0]
                 }
                 other => panic!("texture {other}"),
             }
@@ -145,22 +148,29 @@ impl Runs {
 
     /// One pixel of the view: its light, and how many frames are in it.
     fn made(&mut self, at: [usize; 2]) -> ([f32; 4], f32) {
+        let (light, [frames, _]) = self.made_thin(at);
+        (light, frames)
+    }
+
+    /// The same, and how long a thin thing there is still kept.
+    fn made_thin(&mut self, at: [usize; 2]) -> ([f32; 4], [f32; 2]) {
         let words: Vec<f32> = self
             .module
             .call("made_at", &[(CORNER[0] + at[0]) as u32, (CORNER[1] + at[1]) as u32])
             .iter()
             .map(|&v| f32::from_bits(word(v)))
             .collect();
-        ([words[0], words[1], words[2], words[3]], words[4])
+        ([words[0], words[1], words[2], words[3]], [words[4], words[5]])
     }
 
     /// The view after `frame`.
     fn resolve(&mut self, frame: &Frame, before: Option<&Kept>, by: [f32; 2], exposure: f32) -> Kept {
         let side = self.shown;
         self.give(frame, before, block_shown(side, by, exposure, before.is_some()));
-        let mut kept = Kept { light: Vec::new(), beside: Vec::new() };
+        let mut kept = Kept { light: Vec::new(), beside: Vec::new(), thin: Vec::new() };
         for at in 0..side * side {
-            let (light, frames) = self.made([at % side, at / side]);
+            let (light, [frames, thin]) = self.made_thin([at % side, at / side]);
+            kept.thin.push(thin);
             kept.light.push(light);
             let drawn = [at % side, at / side].map(|v| (v as f32 + 0.5) * SIDE as f32 / side as f32);
             let [x, y] = [0, 1].map(|k| ((drawn[k] + by[k]).floor().max(0.0) as usize).min(SIDE - 1));
@@ -323,7 +333,7 @@ fn what_is_uncovered_begins_again_and_what_went_leaves_nothing() {
     let wall = seen(by, [0.0; 2], |_, _| ([0.05; 3], 9.0));
     let full = |light: f32, depth: f32| Kept {
         light: vec![[light, light, light, 1.0]; SIDE * SIDE],
-        beside: vec![[depth, 16.0]; SIDE * SIDE],
+        beside: vec![[depth, 16.0]; SIDE * SIDE], thin: vec![0.0; SIDE * SIDE],
     };
     // a near thing was there: all of it was nearer than the wall
     runs.give(&wall, Some(&full(0.05, 3.0)), block(by, 1.0, true));
@@ -353,7 +363,7 @@ fn a_mean_in_halves_arrives_at_the_light_and_stays() {
         let frame = seen(by, [0.0; 2], |_, _| (sky, FAR));
         let mut light = [sky[0] * part, sky[1] * part, sky[2] * part, 1.0];
         for number in 0..140 {
-            let before = Kept { light: vec![light; SIDE * SIDE], beside: vec![[60_000.0, 16.0]; SIDE * SIDE] };
+            let before = Kept { light: vec![light; SIDE * SIDE], beside: vec![[60_000.0, 16.0]; SIDE * SIDE], thin: vec![0.0; SIDE * SIDE] };
             let mut words = block(by, 1.0, true);
             words[28] = (number as f32 * 0.618_034).fract().to_bits();
             runs.give(&frame, Some(&before), words);
@@ -371,7 +381,7 @@ fn a_mean_in_halves_arrives_at_the_light_and_stays() {
 #[test]
 fn a_line_a_pixel_wide_keeps_its_light_and_a_thinner_one_is_steady() {
     let mut runs = Runs::new();
-    for (wide, slope, least_kept, steady) in [(1.0, 0.0, 0.75, 1.1), (0.5, 0.5, 0.75, 1.15), (0.3, 0.0, 0.0, 1.9)] {
+    for (wide, slope, least_kept, steady) in [(1.0, 0.0, 0.75, 1.1), (0.5, 0.5, 0.75, 1.15), (0.3, 0.0, 0.6, 1.2)] {
         let centre = MIDDLE as f32 + 0.62;
         let (light, wall) = (0.25, 0.02);
         let scene = |x: f32, y: f32| {
@@ -398,7 +408,7 @@ fn a_cut_the_pictures_edge_and_what_is_no_light() {
     let mut runs = Runs::new();
     let by = MOVES[2];
     let grey = seen(by, [0.0; 2], |_, _| ([0.3; 3], 5.0));
-    let bright = Kept { light: vec![[0.35, 0.35, 0.35, 1.0]; SIDE * SIDE], beside: vec![[5.0, 16.0]; SIDE * SIDE] };
+    let bright = Kept { light: vec![[0.35, 0.35, 0.35, 1.0]; SIDE * SIDE], beside: vec![[5.0, 16.0]; SIDE * SIDE], thin: vec![0.0; SIDE * SIDE] };
     runs.give(&grey, Some(&bright), block(by, 1.0, false));
     let (light, frames) = runs.made([MIDDLE, MIDDLE]);
     close(light[0], 0.3, 1e-4, "after a cut");
@@ -424,7 +434,7 @@ fn nothing_drawn_is_found_by_the_cameras_motion_and_a_mean_does_not_depend_on_th
     let by = MOVES[1];
     // behind the World a light that grows from left to right, whose velocity says nothing true
     let sky = seen(by, [5.0, 5.0], |x, _| ([0.1 + 0.02 * x; 3], FAR));
-    let mut before = Kept { light: Vec::new(), beside: vec![[60_000.0, 7.0]; SIDE * SIDE] };
+    let mut before = Kept { light: Vec::new(), beside: vec![[60_000.0, 7.0]; SIDE * SIDE], thin: vec![0.0; SIDE * SIDE] };
     before.light = (0..SIDE * SIDE).map(|at| [0.1 + 0.02 * ((at % SIDE) as f32 + 0.5); 4]).collect();
     runs.give(&sky, Some(&before), block(by, 1.0, true));
     let (light, frames) = runs.made([MIDDLE, MIDDLE]);
@@ -472,7 +482,8 @@ fn the_entries_write_the_view_and_nothing_past_it() {
         }
         let place = [at[0] + CORNER[0] as u32, at[1] + CORNER[1] as u32, 0];
         assert_eq!((stored[0].0, stored[1].0, stored.len()), (place, place, 2));
-        let beside = [stored[1].1[0] as u16, (stored[1].1[0] >> 16) as u16].map(of_half);
+        let word = stored[1].1[0];
+        let beside = [of_half(word as u16), (word >> 16 & 1023) as f32 / 63.0];
         let own = (at[1] as usize) * SIDE + at[0] as usize;
         if entry == COPY {
             assert_eq!(stored[0].1, frame.light[own].map(f32::to_bits));
@@ -483,4 +494,36 @@ fn the_entries_write_the_view_and_nothing_past_it() {
             assert!(stored[0].1.iter().all(|word| word & 0x1FFF == 0), "{:?}", stored[0].1);
         }
     }
+}
+
+#[test]
+fn a_lamp_thinner_than_a_pixel_drawn_stays_until_it_goes_out() {
+    let side = 14;
+    let ratio = side as f32 / SIDE as f32;
+    let mut runs = Runs::shown(side);
+    // three pixels shown wide and one high: two thirds of a pixel drawn, which a third of the frames miss
+    let centre = [7.2, 7.1];
+    let lamp = |light: f32| move |x: f32, y: f32| {
+        let on = (x * ratio - centre[0]).abs() < 1.5 && (y * ratio - centre[1]).abs() < 0.5;
+        if on { ([light; 3], 5.0) } else { ([0.02; 3], 9.0) }
+    };
+    let places = moves(ratio);
+    let mut kept: Option<Kept> = None;
+    let mut step = |kept: &mut Option<Kept>, frame: usize, light: f32| {
+        let by = places[frame % places.len()];
+        let now = runs.resolve(&seen(by, [0.0; 2], lamp(light)), kept.as_ref(), by, 1.0);
+        let most = now.light.iter().map(|light| light[0]).fold(0.0, f32::max);
+        *kept = Some(now);
+        most
+    };
+    let lit: Vec<f32> = (0..40).map(|frame| step(&mut kept, frame, 2.0)).collect();
+    let (least, most) = lit[24..].iter().fold((f32::MAX, f32::MIN), |(a, b), &v| (a.min(v), b.max(v)));
+    assert!(least > 0.35 && most < 1.25 * least, "from {least} to {most}");
+    // it goes out: gone after one turn of the places and a few frames
+    let out: Vec<f32> = (40..64).map(|frame| step(&mut kept, frame, 0.02)).collect();
+    assert!(out[23] < 0.05, "{out:?}");
+    // seen in one frame alone, as a stray ray's light is, it isn't kept
+    step(&mut kept, 64, 2.0);
+    let stray: Vec<f32> = (65..72).map(|frame| step(&mut kept, frame, 0.02)).collect();
+    assert!(stray[2] < 0.05, "{stray:?}");
 }

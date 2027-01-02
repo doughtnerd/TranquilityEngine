@@ -22,6 +22,13 @@ fn mycoTangentFrame(eyePos: vec3f, n: vec3f, uv: vec2f) -> mat3x3f {
   let scale: f32 = select(inverseSqrt(det), 0.0, det == 0.0);
   return mat3x3f(T * scale, B * scale, n);
 }
+fn mycoGraphSample(map: texture_2d<f32>, map_sampler: sampler, uv: vec2f) -> vec4f {
+#if defined(TEMPLATE_CASTER) || defined(TEMPLATE_LOCAL_CASTER)
+  return textureSample(map, map_sampler, uv);
+#else
+  return textureSampleBias(map, map_sampler, uv, view.mip_bias);
+#endif
+}
 fn mycoFaceNormal(n: vec3f) -> vec3f {
   let length2 = dot(n, n);
   return select(n * inverseSqrt(length2), vec3f(0.0), length2 == 0.0);
@@ -57,23 +64,23 @@ fn mycoGraphNormal(pos: vec3f, n: vec3f, uv: vec2f, tangent: vec4f, mapped: vec3
 var<private> mycoGraphClip: f32;
 var<private> mycoGraphEmission: vec3f;
 //@@ slot albedoBlock
-var m4_rgba: vec4f = textureSample(uP4_Map, uP4_MapSampler, surface.uv);
-var m4_rgb: vec3f = textureSample(uP4_Map, uP4_MapSampler, surface.uv).rgb;
-var m4_r: f32 = textureSample(uP4_Map, uP4_MapSampler, surface.uv).rgb.r;
-var m4_g: f32 = textureSample(uP4_Map, uP4_MapSampler, surface.uv).rgb.g;
-var m4_b: f32 = textureSample(uP4_Map, uP4_MapSampler, surface.uv).rgb.b;
-var m4_a: f32 = textureSample(uP4_Map, uP4_MapSampler, surface.uv).a;
+var m4_rgba: vec4f = mycoGraphSample(uP4_Map, uP4_MapSampler, surface.uv);
+var m4_rgb: vec3f = mycoGraphSample(uP4_Map, uP4_MapSampler, surface.uv).rgb;
+var m4_r: f32 = mycoGraphSample(uP4_Map, uP4_MapSampler, surface.uv).rgb.r;
+var m4_g: f32 = mycoGraphSample(uP4_Map, uP4_MapSampler, surface.uv).rgb.g;
+var m4_b: f32 = mycoGraphSample(uP4_Map, uP4_MapSampler, surface.uv).rgb.b;
+var m4_a: f32 = mycoGraphSample(uP4_Map, uP4_MapSampler, surface.uv).a;
 var m1_out: vec4f = plugin.myco_graph.uP1_Tint;
 var m6_out: vec4f = (vec4f(m4_rgb, 1.0) * m1_out);
 var mOut_baseColor: vec3f = m6_out.xyz;
 var mOut_alpha: f32 = m4_a;
 var mOut_emission: vec3f = vec3f(0.0, 0.0, 0.0);
-var m5_rgba: vec4f = vec4f((textureSample(uTex0, uTex0Sampler, surface.uv).rgb * 2.0 - 1.0), textureSample(uTex0, uTex0Sampler, surface.uv).a);
-var m5_rgb: vec3f = (textureSample(uTex0, uTex0Sampler, surface.uv).rgb * 2.0 - 1.0);
-var m5_r: f32 = (textureSample(uTex0, uTex0Sampler, surface.uv).rgb * 2.0 - 1.0).r;
-var m5_g: f32 = (textureSample(uTex0, uTex0Sampler, surface.uv).rgb * 2.0 - 1.0).g;
-var m5_b: f32 = (textureSample(uTex0, uTex0Sampler, surface.uv).rgb * 2.0 - 1.0).b;
-var m5_a: f32 = textureSample(uTex0, uTex0Sampler, surface.uv).a;
+var m5_rgba: vec4f = vec4f((mycoGraphSample(uTex0, uTex0Sampler, surface.uv).rgb * 2.0 - 1.0), mycoGraphSample(uTex0, uTex0Sampler, surface.uv).a);
+var m5_rgb: vec3f = (mycoGraphSample(uTex0, uTex0Sampler, surface.uv).rgb * 2.0 - 1.0);
+var m5_r: f32 = (mycoGraphSample(uTex0, uTex0Sampler, surface.uv).rgb * 2.0 - 1.0).r;
+var m5_g: f32 = (mycoGraphSample(uTex0, uTex0Sampler, surface.uv).rgb * 2.0 - 1.0).g;
+var m5_b: f32 = (mycoGraphSample(uTex0, uTex0Sampler, surface.uv).rgb * 2.0 - 1.0).b;
+var m5_a: f32 = mycoGraphSample(uTex0, uTex0Sampler, surface.uv).a;
 var mOut_normal: vec3f = m5_rgb;
 var mOut_hairTangent: vec3f = vec3f(1.0, 0.0, 0.0);
 var mOut_hairShift: f32 = 0.0;

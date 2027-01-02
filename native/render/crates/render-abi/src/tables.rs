@@ -3537,8 +3537,8 @@ wire_record! {
         /// gives every material whatever the tier). Unread until a task takes the tier's value.
         texture_anisotropy: u32,
         /// Revision 12. The project's `textureMipBias`, -2 to 2 (ADR 0780 section 1.2): added to the mip bias each
-        /// view takes from its drawn scale (`render/upscaling.ts`' `mipBias`). A device sampler has no bias, so
-        /// the templates add it where they sample. Unread until the upscaler's task (D10′) takes it.
+        /// view takes from its drawn scale (`passes::rect::mip_bias`). A device sampler has no bias, so the
+        /// templates add it where they sample.
         texture_mip_bias: f32,
         // Revision 14 (seam S0k; the review's K68): the crossfades' own clock, in two of the reserved words.
         /// Revision 14. The fade clock, in seconds: what the LOD stage's crossfades advance by (a view's fades step

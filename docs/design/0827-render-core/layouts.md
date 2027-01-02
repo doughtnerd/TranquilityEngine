@@ -2745,7 +2745,7 @@ The additions, with the task that reads each:
 | Eight more textures and their samplers | `Material.textures` (30, u32×8), `texture_samplers` (31, u32) | 36 | D6, D5a, D22; D24b |
 | The occlusion map's slot | `MATERIAL_TEXTURE_OCCLUSION` 4 | — | D24b; the lit surface |
 | An object-space normal map | `surface_flags` 5 `NORMAL_MAP_OBJECT_SPACE` | — | D3′ (for D24b) |
-| The frame's texture filtering | `FrameSettings.texture_anisotropy` (328, u32), `texture_mip_bias` (332, f32) | 8 | unread; D10′ |
+| The frame's texture filtering | `FrameSettings.texture_anisotropy` (328, u32), `texture_mip_bias` (332, f32) | 8 | the first unread; the second the templates' (D10′) |
 | The host's pass record | `PASS_RECORD_*` (35 constants) | — | `pass_declare`; `frame/hostPasses.ts` |
 | The host passes' key range | `KEY_RANGE_HOST` 255 | — | the pass-spec runner; `passNames.ts` |
 | Counters | `Diagnostics` 232 to 247 (named), 4 reserved words to 263 | 32 | `Results.ts` |
@@ -2774,8 +2774,8 @@ The additions, with the task that reads each:
   turned by the instance's world matrix; no tangent frame is read.
 - **The frame's texture filtering.** `texture_anisotropy`: the tier's level, 1 to 16; 0 (a host that said nothing)
   is the core's 4, which is what Babylon's path gives every material whatever the tier. `texture_mip_bias`: the
-  project's offset, -2 to 2. A WebGPU sampler has no bias, so the templates add it where they sample. Nothing reads
-  either yet.
+  project's offset, -2 to 2. A WebGPU sampler has no bias, so the templates add it where they sample
+  (`textureSampleBias`, the view's `mip_bias`). Nothing reads the first yet.
 - **The host's pass record** (D8a's, moved here from `render-wasm/src/exports/passes.rs`; **its bytes are
   unchanged**, so a host of revision 11's record is read as it was). Little-endian `u32` words, then the text its
   offsets name (UTF-8, offsets in bytes from the record's start). `PASS_RECORD_HEADER_WORDS` 8: the version

@@ -50,6 +50,13 @@ fn mycoEye() -> vec3f {
   return view.eye.xyz;
 #endif
 }
+fn mycoGraphSample(map: texture_2d<f32>, map_sampler: sampler, uv: vec2f) -> vec4f {
+#if defined(TEMPLATE_CASTER) || defined(TEMPLATE_LOCAL_CASTER)
+  return textureSample(map, map_sampler, uv);
+#else
+  return textureSampleBias(map, map_sampler, uv, view.mip_bias);
+#endif
+}
 fn mycoFaceNormal(n: vec3f) -> vec3f {
   let length2 = dot(n, n);
   return select(n * inverseSqrt(length2), vec3f(0.0), length2 == 0.0);
@@ -58,12 +65,12 @@ var<private> mycoGraphMetalRough: vec2f;
 var<private> mycoGraphEmission: vec3f;
 //@@ slot albedoBlock
 var m1_uv: vec2f = mycoParallaxOcclusion(uTex1, uTex1Sampler, surface.uv, mycoTangentFrame(surface.pos_w, mycoFaceNormal(surface.normal_w), surface.uv), mycoFaceNormal(mycoEye() - surface.pos_w), 0.05, 16.0);
-var m2_rgba: vec4f = textureSample(uTex0, uTex0Sampler, m1_uv);
-var m2_rgb: vec3f = textureSample(uTex0, uTex0Sampler, m1_uv).rgb;
-var m2_r: f32 = textureSample(uTex0, uTex0Sampler, m1_uv).rgb.r;
-var m2_g: f32 = textureSample(uTex0, uTex0Sampler, m1_uv).rgb.g;
-var m2_b: f32 = textureSample(uTex0, uTex0Sampler, m1_uv).rgb.b;
-var m2_a: f32 = textureSample(uTex0, uTex0Sampler, m1_uv).a;
+var m2_rgba: vec4f = mycoGraphSample(uTex0, uTex0Sampler, m1_uv);
+var m2_rgb: vec3f = mycoGraphSample(uTex0, uTex0Sampler, m1_uv).rgb;
+var m2_r: f32 = mycoGraphSample(uTex0, uTex0Sampler, m1_uv).rgb.r;
+var m2_g: f32 = mycoGraphSample(uTex0, uTex0Sampler, m1_uv).rgb.g;
+var m2_b: f32 = mycoGraphSample(uTex0, uTex0Sampler, m1_uv).rgb.b;
+var m2_a: f32 = mycoGraphSample(uTex0, uTex0Sampler, m1_uv).a;
 var mOut_baseColor: vec3f = m2_rgb;
 var mOut_alpha: f32 = 1.0;
 var mOut_metalness: f32 = 0.0;

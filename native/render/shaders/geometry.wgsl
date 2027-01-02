@@ -131,8 +131,8 @@
 //                       SurfaceCtx.own0/1 from `fragment.begin` on (varyings 11 and 12, declared under SLOTS_OWN, which
 //                       the composer defines for code that names them: `render_shader::context::uses_own_varyings`).
 //   VertexCtx.inst_st   the instance's lightmap rectangle, the record's `lightmap`; 0 for none.
-//   view.time, view.size  the frame's seconds and the view's target in pixels (R120), declared for a variant with code;
-//                       view.dither (the dither index) for one with code, FADE or ALPHA_HASHED.
+//   view.time, view.size  the frame's seconds and the view's target in pixels (R120); view.dither, the dither index;
+//                       view.mip_bias, what a texture of the surface is sampled with (`textureSampleBias`).
 // A kind's varyings are from location 13 on.
 #endif
 #ifdef VARIANTS_CONTRACT
@@ -176,19 +176,17 @@ struct View {
     // xyz: the camera's position, origin-relative; w: Babylon's `vEyePosition.w`, -1 for a left-handed view that is
     // not a mirror (scene.pure.js 401-403). The colour pass reads xyz; a mesh without normals reads w.
     eye: vec4f,
-#if defined(FADE) || defined(ALPHA_HASHED) || defined(SLOTS)
     // The crossfade's and the hashed alpha's dither index for this view this frame, 0 to 15
     // (`render_shader::geometry::dither_index`: it moves each frame only while a temporal resolve accumulates the
-    // view's frames, and is 0 otherwise). The view's record holds it for every variant; a FADE or ALPHA_HASHED
-    // variant declares it, and so does one with code (a slot may salt by it), where it is the place before `time`.
+    // view's frames, and is 0 otherwise). A slot may salt by it.
     dither: u32,
-#endif
-#ifdef SLOTS
-    // A shader's view values (ruling R120), declared for a variant with code: the frame's time in seconds
-    // (`FrameSettings.time`) and the view's target in pixels (its texture's size).
+    // A shader's view values (ruling R120): the frame's time in seconds (`FrameSettings.time`) and the view's target in
+    // pixels (its texture's size).
     time: f32,
     size: vec2f,
-#endif
+    // What a material's own textures are read by past their level: below 0, and so finer, in a picture that is drawn
+    // smaller than it is shown.
+    mip_bias: f32,
 }
 
 // A material's values (the host half, `frame/materialRows.ts`, writes them from layout revision 8's material columns).
@@ -1051,20 +1049,20 @@ fn evaluate_surface(in: VertexOut, front: bool) -> Surface {
 #endif
 
 #ifdef BASE_COLOUR_MAP
-    let base_texel = textureSample(base_colour_texture, base_colour_sampler, uv);
+    let base_texel = textureSampleBias(base_colour_texture, base_colour_sampler, uv, view.mip_bias);
 #else
     let base_texel = vec4f(1.0);
 #endif
 #ifdef METAL_ROUGHNESS_MAP
-    let metal_roughness_texel = textureSample(metal_roughness_texture, metal_roughness_sampler, uv);
+    let metal_roughness_texel = textureSampleBias(metal_roughness_texture, metal_roughness_sampler, uv, view.mip_bias);
 #else
     let metal_roughness_texel = vec4f(1.0);
 #endif
 #ifdef NORMAL_MAP
 #ifdef NORMAL_MAP_GREEN_DOWN
-    let normal_texel = green_up(textureSample(normal_texture, normal_sampler, uv).xyz);
+    let normal_texel = green_up(textureSampleBias(normal_texture, normal_sampler, uv, view.mip_bias).xyz);
 #else
-    let normal_texel = textureSample(normal_texture, normal_sampler, uv).xyz;
+    let normal_texel = textureSampleBias(normal_texture, normal_sampler, uv, view.mip_bias).xyz;
 #endif
 #if !defined(NORMAL_MAP_OBJECT_SPACE) && (!(defined(TANGENT) && defined(NORMAL)) || defined(KIND_OWN_TANGENT))
     let tbn_uv = select(-uv, uv, front);
@@ -1080,7 +1078,7 @@ fn evaluate_surface(in: VertexOut, front: bool) -> Surface {
         hashed_cell(in.hashed_position, floor(hashed_level) + 1.0, view.dither), fract(hashed_level));
 #endif
 #ifdef EMISSIVE_MAP
-    let emissive_texel = textureSample(emissive_texture, emissive_sampler, uv);
+    let emissive_texel = textureSampleBias(emissive_texture, emissive_sampler, uv, view.mip_bias);
 #else
     let emissive_texel = vec4f(1.0);
 #endif

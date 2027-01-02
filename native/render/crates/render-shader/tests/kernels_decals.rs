@@ -95,7 +95,7 @@ fn the_functions_shared_with_the_geometry_template_are_its_own() {
 #[test]
 fn the_structs_are_the_records_the_core_writes() {
     // `render-core/src/passes/kinds/decals/{record,plan}.rs`: offsets in bytes, and the whole size
-    let view = [("view_projection", 0), ("view", 64), ("inverse_view", 128), ("kind", 192)];
+    let view = [("view_projection", 0), ("view", 64), ("inverse_view", 128), ("kind", 192), ("bias", 208)];
     let module = naga::front::wgsl::parse_str(DRAW).expect("the module");
     let of = |module: &naga::Module, name: &str| {
         let (_, ty) = module.types.iter().find(|(_, ty)| ty.name.as_deref() == Some(name)).expect("a struct");
@@ -107,9 +107,9 @@ fn the_structs_are_the_records_the_core_writes() {
         (places, *span)
     };
     let named = |places: &[(&str, u32)]| places.iter().map(|&(n, o)| (n.to_string(), o)).collect::<Vec<_>>();
-    assert_eq!(of(&module, "DecalView"), (named(&view), 208));
+    assert_eq!(of(&module, "DecalView"), (named(&view), 224));
     let resolve = naga::front::wgsl::parse_str(RESOLVE).expect("the module");
-    assert_eq!(of(&resolve, "DecalView"), (named(&view), 208));
+    assert_eq!(of(&resolve, "DecalView"), (named(&view[..4]), 208), "as much as it reads");
     let decal = [
         ("world", 0),
         ("to_box_x", 64),
@@ -134,8 +134,9 @@ fn the_structs_are_the_records_the_core_writes() {
         ("orthographic", 192),
         ("time", 196),
         ("size", 200),
+        ("mip_bias", 208),
     ];
-    assert_eq!(of(&graph, "GraphView"), (named(&view), 208), "the same record");
+    assert_eq!(of(&graph, "GraphView"), (named(&view), 224), "the same record");
     let material = [("base_colour", 0), ("emissive", 16), ("surface", 32), ("extra", 48), ("uv_transform", 64), ("maps", 80)];
     assert_eq!(of(&module, "DecalMaterial"), (named(&material), 96));
 }

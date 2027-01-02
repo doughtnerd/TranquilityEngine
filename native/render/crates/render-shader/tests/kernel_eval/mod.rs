@@ -918,6 +918,8 @@ impl Evaluator {
                     SampleLevel::Exact(level) => Some(self.word_at(call, level)),
                     SampleLevel::Zero => Some(0),
                     SampleLevel::Auto => None,
+                    // (by nothing, the level the pixels beside it give: a view of its own size)
+                    SampleLevel::Bias(bias) if f32::from_bits(self.word_at(call, bias)) == 0.0 => None,
                     other => panic!("a level that is not run here: {other:?}"),
                 };
                 return self.texel(call, image, coordinate, array_index, level, depth_ref);

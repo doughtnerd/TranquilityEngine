@@ -66,7 +66,7 @@ use super::kinds::{
 use super::environment;
 use super::lighting::{POOL_TEXTURES, ROW_OFFSETS};
 use super::material_shape::{Shape, Shapes};
-use super::rect::view_pixels;
+use super::rect::{mip_bias, view_pixels};
 use super::shader_key;
 use super::CoreFrame;
 use crate::gpu::{BindEntry, Label, PooledBuffer};
@@ -499,6 +499,7 @@ struct Columns<'a> {
     view_prev: &'a [[f32; 16]],
     view_matrix: &'a [[f32; 16]],
     view_jitter: &'a [[f32; 2]],
+    view_scale: &'a [f32],
     view_prev_jitter: &'a [[f32; 2]],
     view_far: &'a [f32],
 }
@@ -546,6 +547,7 @@ fn columns(rows: &Rows) -> Columns<'_> {
             view_prev: &views.column(View::prev_view_projection)[..view_rows],
             view_matrix: &views.column(View::view_matrix)[..view_rows],
             view_jitter: &views.column(View::jitter)[..view_rows],
+            view_scale: &views.column(View::dr_scale)[..view_rows],
             view_prev_jitter: &views.column(View::prev_jitter)[..view_rows],
             view_far: &views.column(View::far)[..view_rows],
         }
@@ -608,7 +610,7 @@ fn write_material(state: &mut SceneState, frame: &FrameContext, row: u32) {
 }
 
 /// Writes view row `view`'s record into the scratch, for frame number `number` at `time` seconds, the view's target
-/// being `target` pixels (a shader's view values, ruling R120).
+/// being `target` pixels (a shader's view values, ruling R120). `mip_offset`: the project's of its textures' levels.
 fn write_view(
     state: &mut SceneState,
     c: &Columns<'_>,
@@ -616,6 +618,7 @@ fn write_view(
     number: u32,
     time: f64,
     target: [u32; 2],
+    mip_offset: f32,
 ) {
     let projection = c.view_projection[view];
     let prev = c.view_prev[view];
@@ -639,6 +642,7 @@ fn write_view(
         dither: dither_index(number, c.view_jitter[view] != [0.0; 2]),
         time: time as f32,
         size: [target[0] as f32, target[1] as f32],
+        mip_bias: mip_bias(c.view_scale[view], mip_offset),
     };
     let mut floats = [0.0f32; VIEW_RECORD_BYTES / 4];
     values.write(&mut floats);
@@ -998,7 +1002,7 @@ fn plan_draws<K: Kinds>(
                 set => own.size(set),
             };
             let time = frame.settings.time;
-            write_view(state, &c, view, frame.settings.frame, time, target);
+            write_view(state, &c, view, frame.settings.frame, time, target, frame.settings.texture_mip_bias);
             plan_pass(state, kinds, frame, &t, pass, view);
         }
         state.view_draws.push(ViewDraws {

@@ -52,7 +52,7 @@ pub mod entry {
 pub mod bind {
     /// Group 0: the view.
     pub const GROUP_VIEW: u32 = 0;
-    /// The view's values, a uniform of [`super::VIEW_BYTES`] ([`super::ViewValues`]).
+    /// The view's values, a uniform of [`super::VIEW_RECORD_BYTES`] ([`super::ViewValues`]).
     pub const VIEW: u32 = 0;
     /// Group 1: the material.
     pub const GROUP_MATERIAL: u32 = 1;
@@ -428,13 +428,8 @@ pub const MATERIAL_TEXTURES: [MaterialTexture; 4] = [
     },
 ];
 
-/// Bytes of the view's uniform (`struct View`) as a variant with neither [`GeometryVariant::FADE`],
-/// [`GeometryVariant::ALPHA_HASHED`] nor code declares it.
-pub const VIEW_BYTES: usize = 224;
-/// Bytes of a view's record as it is written and bound ([`ViewValues::write`]): `struct View` with the members after
-/// the others (the dither's index; with code, the time and the target's size). Every variant is bound this many
-/// bytes; one without them declares the first [`VIEW_BYTES`] and reads no more.
-pub const VIEW_RECORD_BYTES: usize = 240;
+/// Bytes of a view's record as it is written and bound ([`ViewValues::write`]): `struct View`.
+pub const VIEW_RECORD_BYTES: usize = 256;
 /// The frames the crossfade's dither pattern repeats after under a temporal resolve: the sixteen ranks of the 4×4
 /// pattern.
 pub const DITHER_PERIOD: u32 = 16;
@@ -499,7 +494,7 @@ pub struct ViewValues {
     /// normals face the camera with it).
     pub eye_w: f32,
     /// The crossfade dither's index for this view this frame ([`dither_index`]; 0 to [`DITHER_PERIOD`] − 1): read
-    /// by a [`GeometryVariant::FADE`] or [`GeometryVariant::ALPHA_HASHED`] variant, and one with code.
+    /// by a [`GeometryVariant::FADE`] or [`GeometryVariant::ALPHA_HASHED`] variant, and by a slot that asks.
     pub dither: u32,
     /// **A shader's view values** (ruling R120; read by a variant with code, `view.time`): the frame's time in
     /// seconds (`FrameSettings.time`, as a 32-bit float, as Babylon's graph materials are given `uMycoTime`).
@@ -508,12 +503,14 @@ pub struct ViewValues {
     /// shared targets, its own texture's for one with targets of its own: what Babylon's `uMycoResolution` is for
     /// the main camera, the engine's render size).
     pub size: [f32; 2],
+    /// `view.mip_bias`: what a material's own textures are read by past their level, below 0 in a picture that is drawn
+    /// smaller than it is shown.
+    pub mip_bias: f32,
 }
 
 impl ViewValues {
-    /// The record's 60 words ([`VIEW_RECORD_BYTES`]), as floats: the uniform's 56 floats, then the dither's index
-    /// as an integer's bits (byte 224), the time (228) and the target's size (232 and 236), which were the record's
-    /// three spare words.
+    /// The record's words, as floats: 56, then the dither's index as an integer's bits (byte 224), the time (228), the
+    /// target's size (232 and 236) and the levels' bias (240).
     pub fn write(&self, out: &mut [f32; VIEW_RECORD_BYTES / 4]) {
         out[0..16].copy_from_slice(&self.view_projection);
         out[16..32].copy_from_slice(&self.prev_view_projection);
@@ -525,6 +522,7 @@ impl ViewValues {
         out[56] = f32::from_bits(self.dither);
         out[57] = self.time;
         out[58..60].copy_from_slice(&self.size);
+        out[60] = self.mip_bias;
     }
 }
 

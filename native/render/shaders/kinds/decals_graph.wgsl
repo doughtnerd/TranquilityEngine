@@ -39,6 +39,8 @@ struct GraphView {
     // The frame's time in seconds, and the view's target in pixels.
     time: f32,
     size: vec2f,
+    // What the surface's textures are read by past their level (`geometry.wgsl`'s `mip_bias`).
+    mip_bias: f32,
 }
 
 @group(0) @binding(0) var<uniform> view: GraphView;

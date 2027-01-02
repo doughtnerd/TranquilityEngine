@@ -10,7 +10,7 @@ use naga::{AddressSpace, Binding, BuiltIn, Module, ShaderStage, TypeInner};
 use render_shader::geometry::{
     bind, entry, lit, location, varying, write_instance, GeometryVariant, InstanceValues, MaterialValues, ViewValues,
     INSTANCE_STRIDE, LIBRARY_DEFINE, MATERIAL_BYTES, MATERIAL_TEXTURES, MODULE, SOURCE, TARGETS,
-    VIEW_BYTES, VIEW_RECORD_BYTES,
+    VIEW_RECORD_BYTES,
 };
 use render_shader::{compose, Define};
 
@@ -447,19 +447,8 @@ fn the_records_lay_out_as_written() {
     let module = variant_module(GeometryVariant::new(GeometryVariant::ALL_BITS));
     let floats = |bytes: u32| bytes / 4;
 
-    // every variant is bound the whole record; one without the crossfade declares it up to the dither's index
     let (view, span) = struct_layout(&module, "View");
     assert_eq!(span as usize, VIEW_RECORD_BYTES);
-    let undithered =
-        GeometryVariant::ALL_BITS & !(GeometryVariant::FADE | GeometryVariant::ALPHA_HASHED);
-    let plain = variant_module(GeometryVariant::new(undithered));
-    // a hashed cutout reads the dither's index as its salt
-    let hashed = variant_module(GeometryVariant::new(undithered | GeometryVariant::ALPHA_HASHED));
-    assert_eq!(struct_layout(&hashed, "View"), struct_layout(&module, "View"));
-    let (without, span) = struct_layout(&plain, "View");
-    assert_eq!(span as usize, VIEW_BYTES);
-    assert_eq!(without[..], view[..without.len()], "the same members first");
-    assert_eq!(view.len(), without.len() + 1);
     let mut written = [0f32; VIEW_RECORD_BYTES / 4];
     let mut values = ViewValues::default();
     values.dither = 11;
@@ -481,29 +470,25 @@ fn the_records_lay_out_as_written() {
     );
     assert_eq!(&written[at("eye")..at("eye") + 4], &[8.0, 9.0, 10.0, -1.0]);
     assert_eq!(written[at("dither")].to_bits(), 11, "the dither's index, an integer");
-    assert_eq!(at("dither") * 4, VIEW_BYTES, "after the members every variant has");
 
-    // with code (SLOTS), a shader's view values follow the dither's index (ruling R120): the time, then the size
+    // with code (SLOTS) the same: a shader's view values follow the dither's index (ruling R120)
     let contexts = render_shader::context::contexts_wgsl();
     let includes: [(&str, &str); 1] = [("composer/contexts", contexts.as_str())];
-    let defines = GeometryVariant::new(undithered)
+    let defines = GeometryVariant::new(GeometryVariant::ALL_BITS)
         .defines()
         .with("SLOTS");
     let composed = compose(MODULE, SOURCE, &defines, &includes[..]).unwrap();
     let coded = validated("with code", composed.text());
     let (with_code, span) = struct_layout(&coded, "View");
-    assert_eq!(span as usize, VIEW_RECORD_BYTES);
-    assert_eq!(without[..], with_code[..without.len()], "the same members first");
-    let offsets: Vec<(&str, u32)> = with_code[without.len()..]
-        .iter()
-        .map(|(name, offset)| (name.as_str(), *offset))
-        .collect();
-    assert_eq!(offsets, [("dither", 224), ("time", 228), ("size", 232)]);
+    assert_eq!((&with_code, span as usize), (&view, VIEW_RECORD_BYTES));
+    let offsets: Vec<(&str, u32)> = view[5..].iter().map(|(name, offset)| (name.as_str(), *offset)).collect();
+    assert_eq!(offsets, [("dither", 224), ("time", 228), ("size", 232), ("mip_bias", 240)]);
     values.time = 12.5;
     values.size = [640.0, 360.0];
+    values.mip_bias = -0.9;
     values.write(&mut written);
     assert_eq!(written[228 / 4], 12.5);
-    assert_eq!(&written[232 / 4..240 / 4], &[640.0, 360.0]);
+    assert_eq!(&written[232 / 4..244 / 4], &[640.0, 360.0, -0.9]);
     assert_eq!(written[224 / 4].to_bits(), 11);
 
     let (material, span) = struct_layout(&module, "Material");
@@ -785,7 +770,7 @@ fn the_flag_variants_call_their_code() {
             "{variant:?}"
         );
         assert_eq!(
-            calls(&text, "green_up(textureSample(normal_texture"),
+            calls(&text, "green_up(textureSampleBias(normal_texture"),
             usize::from(variant.has(GeometryVariant::NORMAL_MAP_GREEN_DOWN)),
             "{variant:?}"
         );

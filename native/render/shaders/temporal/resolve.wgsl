@@ -16,6 +16,11 @@
 //     near it they fell, in its own pixels, and has as much of a sample from them as a picture of its own size would have
 //     given (Epic counts a history's samples a pixel shown the same way, `r.TSR.History.SampleCount`). What was seen before
 //     is held to the pixels drawn around it. A pixel that has nothing yet shows the samples about it, smoothed.
+//   - What is thinner than a pixel drawn is in some frames and missed by others, whose box would take it away. Epic keeps
+//     a detected line of high contrast for some frames and eases the box there (TSR's thin geometry detection); how it
+//     finds one isn't told, so the test and how long it lasts are FSR 2's locks' (`ffx_fsr2_lock.h`, MIT): a pixel
+//     brighter or darker than all about it but its like, which don't fill a square with it, seen twice in a turn of the
+//     places the picture is moved over.
 //   - It is not taken where a surface that stood in front has gone (all nine depths there are nearer than this one's would
 //     have been), past the picture's edge, or after a cut.
 //   - It is kept in halves, whose steps are wider than a sixteenth of what is left to go once a pixel is nearly there. So
@@ -56,7 +61,8 @@ struct View {
 @group(0) @binding(5) var before: texture_2d<f32>;
 @group(0) @binding(6) var before_kept: texture_2d<u32>;
 @group(0) @binding(7) var resolved: texture_storage_2d<rgba16float, write>;
-// The depth and how many frames are in the mean, two halves.
+// The depth, a half; how many samples are in the mean, ten bits; and how long a thin thing is still kept, six: see
+// `packed`.
 @group(0) @binding(8) var kept: texture_storage_2d<r32uint, write>;
 
 // The frames in the mean at most, of a picture drawn at its own size, and of any other as many samples a pixel shown:
@@ -77,6 +83,10 @@ const SLACK: f32 = 0.015;
 const EDGE: f32 = 0.5;
 const SHARE_AT_EDGE: f32 = 0.25;
 const MOST: f32 = 65000.0;
+// Two pixels are alike where neither is this many times as bright as the other (1.05 of the sixth root: FSR 2's).
+const ALIKE: f32 = 1.34;
+// The samples a pixel shown gets while the picture goes once over its places.
+const TURN: f32 = 8.0;
 
 fn brightness(c: vec3f) -> f32 {
     return dot(c, vec3f(0.25, 0.5, 0.25));
@@ -162,18 +172,25 @@ fn place_before(middle: vec2f, at: vec2i) -> vec3f {
     return vec3f(view.shown.xy + (vec2f(0.5) + vec2f(0.5, -0.5) * clip.xy / clip.z) * view.shown.zw, FAR);
 }
 
-// How many frames' mean is at `place` of the frame before, 0 where it is of another surface: one that stood in front of
-// what was `depth` deep.
-fn frames_before(place: vec2f, depth: f32) -> f32 {
+// How many samples' mean is at `place` of the frame before, 0 where it is of another surface: one that stood in front of
+// what was `depth` deep. And how long a thin thing there is still kept.
+fn frames_before(place: vec2f, depth: f32) -> vec2f {
     let at = vec2i(floor(place));
     var deepest = 0.0;
     for (var y = -1; y <= 1; y++) {
         for (var x = -1; x <= 1; x++) {
-            deepest = max(deepest, unpack2x16float(textureLoad(before_kept, inside_shown(at + vec2i(x, y)), 0).x).x);
+            deepest = max(deepest, unpack2x16float(textureLoad(before_kept, inside_shown(at + vec2i(x, y)), 0).x & 0xFFFFu).x);
         }
     }
-    let frames = unpack2x16float(textureLoad(before_kept, inside_shown(at), 0).x).y;
-    return select(frames, 0.0, deepest < min(depth, FAR) * GONE);
+    let rest = textureLoad(before_kept, inside_shown(at), 0).x >> 16u;
+    let found = vec2f(f32(rest & 1023u), f32(rest >> 10u)) / vec2f(63.0, 31.5);
+    return select(found, vec2f(0.0), deepest < min(depth, FAR) * GONE);
+}
+
+// The same, as it is kept. `chance`: 0 to 1, by which what is left of a thin thing goes up or down to what six bits hold.
+fn packed(depth: f32, frames: f32, thin: f32, chance: f32) -> u32 {
+    let rest = u32(frames * 63.0 + 0.5) | (u32(min(thin * 31.5 + chance, 63.0)) << 10u);
+    return (pack2x16float(vec2f(depth, 0.0)) & 0xFFFFu) | (rest << 16u);
 }
 
 fn before_at(place: vec2f) -> vec4f {
@@ -206,6 +223,9 @@ fn smooth_before(place: vec2f) -> vec4f {
     return max(sum / (whole + left + right + above + below), vec4f(0.0));
 }
 
+// The four squares of two by two that hold the middle one of nine pixels, a bit each, row by row.
+const SQUARES = vec4u(0x01Bu, 0x036u, 0x0D8u, 0x1B0u);
+
 // What the pixels about a place show now.
 struct Around {
     // The picture there, moved back to its place, and its alpha: brightness and two differences of colour.
@@ -218,6 +238,8 @@ struct Around {
     least: vec3f,
     most: vec3f,
     alphas: vec2f,
+    // Whether the pixel drawn is of something thinner than two.
+    thin: bool,
 }
 
 // `at`: the pixel drawn that is nearest to the place; `first`: from the place to what that pixel shows, in the pixels drawn.
@@ -231,6 +253,10 @@ fn around(at: vec2i, first: vec2f) -> Around {
     var most = vec4f(-MOST);
     var least_cross = vec4f(MOST);
     var most_cross = vec4f(-MOST);
+    let own = brightness(weighed(light_at(inside(at)).xyz * view.jitter.z));
+    // the pixels that are its like, a bit each, and the brightness of those that aren't
+    var alike = 0u;
+    var others = vec2f(MOST, 0.0);
     for (var y = -1; y <= 1; y++) {
         for (var x = -1; x <= 1; x++) {
             let light = light_at(inside(at + vec2i(x, y)));
@@ -245,6 +271,11 @@ fn around(at: vec2i, first: vec2f) -> Around {
             nears += weight_shown;
             least = min(least, c);
             most = max(most, c);
+            if (max(c.x, own) <= ALIKE * min(c.x, own)) {
+                alike |= 1u << u32(3 * y + x + 4);
+            } else {
+                others = vec2f(min(others.x, c.x), max(others.y, c.x));
+            }
             if (x == 0 || y == 0) {
                 least_cross = min(least_cross, c);
                 most_cross = max(most_cross, c);
@@ -254,7 +285,8 @@ fn around(at: vec2i, first: vec2f) -> Around {
     let now = sum / weights;
     let slack = SLACK * sqrt(max(now.x, 0.0));
     return Around(now, near / nears, min(nears / weights, 1.0), min(0.5 * (least + least_cross), now).xyz - slack,
-        max(0.5 * (most + most_cross), now).xyz + slack, vec2f(least.w, most.w));
+        max(0.5 * (most + most_cross), now).xyz + slack, vec2f(least.w, most.w),
+        (own > others.y || own < others.x) && !any((vec4u(alike) & SQUARES) == SQUARES));
 }
 
 // `old` drawn towards `now` until it is in the box.
@@ -279,6 +311,8 @@ struct Made {
     light: vec4f,
     // How many samples are in it: of a picture drawn at its own size, one a frame.
     frames: f32,
+    // How long a thin thing there is still kept: 1 and more, in turns of the picture's places; up to 1, one was seen once.
+    thin: f32,
 }
 
 // A mean, its alpha last, as the light it is of.
@@ -292,7 +326,10 @@ fn made_at(at: vec2i) -> Made {
     let middle = vec2f(at) + 0.5;
     let drawn = nearest_drawn(at);
     let here = around(drawn, vec2f(drawn) + 0.5 - view.jitter.xy - drawn_place(middle));
-    let alone = Made(light_of(here.now), here.sample);
+    // (of the pixel shown only where the pixel drawn fell on it)
+    let to = abs(drawn_place(middle) + view.jitter.xy - vec2f(drawn) - 0.5) * view.shown.zw;
+    let thin = here.thin && all(to <= 0.5 * view.rect.zw);
+    let alone = Made(light_of(here.now), here.sample, f32(thin));
     if (view.jitter.w == 0.0) {
         return alone;
     }
@@ -301,15 +338,20 @@ fn made_at(at: vec2i) -> Made {
         return alone;
     }
     let speed = distance(was.xy, middle);
-    let frames = min(frames_before(was.xy, was.z), mix(FRAMES, FRAMES_MOVING, saturate(speed)) - here.sample);
+    let found = frames_before(was.xy, was.z);
+    let frames = min(found.x, mix(FRAMES, FRAMES_MOVING, saturate(speed)) - here.sample);
     if (frames <= 0.0) {
         return alone;
     }
+    let left = select(max(found.y - here.sample / TURN, 0.0), select(1.0, 2.0, found.y > 0.0), thin);
+    let free = saturate(4.0 * (left - 1.0));
     let old = smooth_before(was.xy);
-    let held = held_to(here.now.xyz, parted(weighed(old.xyz * view.jitter.z)), here.least, here.most);
-    let share = share_kept(held.x, here.least.x, here.most.x, here.now.x) * here.sample / (frames + here.sample);
-    let kept = vec4f(held, clamp(old.w, here.alphas.x, here.alphas.y));
-    return Made(light_of(mix(kept, here.near, share)), frames + here.sample);
+    let seen_before = parted(weighed(old.xyz * view.jitter.z));
+    let held = held_to(here.now.xyz, seen_before, here.least, here.most);
+    let part = mix(share_kept(held.x, here.least.x, here.most.x, here.now.x), 1.0, free);
+    let kept = vec4f(mix(held, seen_before, free), clamp(old.w, here.alphas.x, here.alphas.y));
+    let share = part * here.sample / (frames + here.sample);
+    return Made(light_of(mix(kept, here.near, share)), frames + here.sample, left);
 }
 
 // A place among the pixels shown, among those drawn.
@@ -329,8 +371,9 @@ fn cs_resolve(@builtin(global_invocation_id) id: vec3u) {
     }
     let at = vec2i(view.shown.xy) + vec2i(id.xy);
     let made = made_at(at);
-    textureStore(resolved, at, halved(made.light, chances(at)));
-    textureStore(kept, at, vec4u(pack2x16float(vec2f(depth_at(nearest_drawn(at)), made.frames)), 0u, 0u, 0u));
+    let chance = chances(at);
+    textureStore(resolved, at, halved(made.light, chance));
+    textureStore(kept, at, vec4u(packed(depth_at(nearest_drawn(at)), made.frames, made.thin, chance.x), 0u, 0u, 0u));
 }
 
 // Numbers of 0 up to 1, one for each of four values of a pixel, others the next frame (Jimenez 2014's interleaved gradient

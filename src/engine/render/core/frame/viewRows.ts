@@ -195,6 +195,7 @@ export class ViewRows {
     if (n === 0) return;
     // The planner keeps to it where every camera of the canvas is one the anti-aliasing puts together (`JITTER` below).
     settings.drScaleMax = upscaleScale(upscaleModeOf(Graphics.tier, Graphics.upscaling));
+    settings.textureMipBias = world.settings.graphics?.textureMipBias ?? 0;
     settings.viewCount += n;
     settings.passCount += n;
     capacities.views = Math.max(capacities.views, settings.viewCount);

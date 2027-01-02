@@ -23,7 +23,7 @@ use render_shader::Define;
 ///
 /// Seam S3 of milestone CM4 pinned it again (from `0x28bf_d6a4_70de_5dbd`): the instance's record is 160 bytes
 /// (`struct Instance`, the `LIT_*` constants, their notes), and a third of the variants are new (LIGHTMAP).
-const GEOMETRY_ALL: u64 = 0x4995_f789_bcaa_961d;
+const GEOMETRY_ALL: u64 = 0xe175_03c4_ea5d_a605;
 /// The same for the colour pass's text. Seam S3 of milestone CM4 pinned it again (from `0x1961_e2f8_e687_7fcd`), and
 /// [`SCENE_WITH_CODE`] with it (from `0xde23_09c0_32d6_9f1f`): the frame's lighting group and its chunks are text of
 /// every colour module (`tests/colour_fragment.rs` shows that the fragment answers what it did). Its task D13a pinned
@@ -48,9 +48,11 @@ const GEOMETRY_ALL: u64 = 0x4995_f789_bcaa_961d;
 /// pixel (`lighting/lights.wgsl`), and `lighting/screen.wgsl` adds what it lit. No geometry text moved.
 /// Finding K126 pinned both again: the suns' receiver (`lighting/cascades.wgsl`) has their bias, and `lighting/lights.wgsl`
 /// gives it the surface's normal. No geometry text and no caster's moved.
-const COLOUR_ALL: u64 = 0xe7f9_b2c3_3444_32b5;
+/// The temporal upscaler pinned this, the geometry texts' and the texts with code again: every variant declares the view's whole record (`struct View`), and reads
+/// its material's textures with the view's bias of their levels (`textureSampleBias`, `geometry.wgsl`).
+const COLOUR_ALL: u64 = 0xf3b5_0a5d_c8a9_359d;
 /// The geometry and colour texts of [`code_variants`] with [`SCENE_CODE`] placed, in that order.
-const SCENE_WITH_CODE: u64 = 0xdba1_84ec_995d_f58d;
+const SCENE_WITH_CODE: u64 = 0x947d_c2c9_ac40_4b7d;
 /// Both casters' texts, the cascades' first, for every set of their names, each after its set (2 bytes, LE).
 ///
 /// Task D9s of milestone CM4 pinned this and [`CASTERS_WITH_CODE`] again (from `0xe1b4_68c4_2910_dc7d` and

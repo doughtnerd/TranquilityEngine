@@ -6,13 +6,20 @@
 // Myco shader graph
 @group(1) @binding(10) var uDraw_sprite: texture_2d<f32>;
 @group(1) @binding(11) var uDraw_spriteSampler: sampler;
+fn mycoGraphSample(map: texture_2d<f32>, map_sampler: sampler, uv: vec2f) -> vec4f {
+#if defined(TEMPLATE_CASTER) || defined(TEMPLATE_LOCAL_CASTER)
+  return textureSample(map, map_sampler, uv);
+#else
+  return textureSampleBias(map, map_sampler, uv, view.mip_bias);
+#endif
+}
 //@@ slot albedoBlock
-var m2_rgba: vec4f = textureSample(uDraw_sprite, uDraw_spriteSampler, surface.uv);
-var m2_rgb: vec3f = textureSample(uDraw_sprite, uDraw_spriteSampler, surface.uv).rgb;
-var m2_r: f32 = textureSample(uDraw_sprite, uDraw_spriteSampler, surface.uv).rgb.r;
-var m2_g: f32 = textureSample(uDraw_sprite, uDraw_spriteSampler, surface.uv).rgb.g;
-var m2_b: f32 = textureSample(uDraw_sprite, uDraw_spriteSampler, surface.uv).rgb.b;
-var m2_a: f32 = textureSample(uDraw_sprite, uDraw_spriteSampler, surface.uv).a;
+var m2_rgba: vec4f = mycoGraphSample(uDraw_sprite, uDraw_spriteSampler, surface.uv);
+var m2_rgb: vec3f = mycoGraphSample(uDraw_sprite, uDraw_spriteSampler, surface.uv).rgb;
+var m2_r: f32 = mycoGraphSample(uDraw_sprite, uDraw_spriteSampler, surface.uv).rgb.r;
+var m2_g: f32 = mycoGraphSample(uDraw_sprite, uDraw_spriteSampler, surface.uv).rgb.g;
+var m2_b: f32 = mycoGraphSample(uDraw_sprite, uDraw_spriteSampler, surface.uv).rgb.b;
+var m2_a: f32 = mycoGraphSample(uDraw_sprite, uDraw_spriteSampler, surface.uv).a;
 var mOut_baseColor: vec3f = m2_rgb;
 var mOut_alpha: f32 = m2_a;
 var mOut_normal: vec3f = m2_rgb;

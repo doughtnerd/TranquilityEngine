@@ -9,7 +9,7 @@ use render_abi::{Decal, Material, Pass as PassRow, View};
 use render_shader::frame::FIRST_SHADER_ID;
 use render_shader::geometry::{MaterialValues, MATERIAL_BYTES};
 
-use super::super::super::rect::view_pixels;
+use super::super::super::rect::{mip_bias, view_pixels};
 use super::super::super::scene::{fill, own_targets, room, OwnTargets};
 use super::super::ShaderWords;
 use super::record::{self, DECAL_WORDS, VIEW_WORDS};
@@ -221,7 +221,7 @@ impl Plan {
             )
         };
         // SAFETY: as `any`'s.
-        let (wants, rects, clip, matrix, projection, planes) = unsafe {
+        let (wants, rects, clip, matrix, projection, planes, scales) = unsafe {
             (
                 views.column(View::geometry_targets),
                 views.column(View::rect),
@@ -229,6 +229,7 @@ impl Plan {
                 views.column(View::view_matrix),
                 views.column(View::projection),
                 views.column(View::planes),
+                views.column(View::dr_scale),
             )
         };
         let view_rows = usize::from(frame.settings.view_count).min(rects.len());
@@ -249,10 +250,11 @@ impl Plan {
             if (u32::from(high[p]) << 16 | u32::from(low[p])) & LAYERS != 0 {
                 self.look(&c, frame, &matrix[v], &planes[v]);
             }
+            let bias = mip_bias(scales[v], frame.settings.texture_mip_bias);
             self.views.push(Seen {
                 set,
                 rect: if set == 0 { rect } else { [0, 0, target[0], target[1]] },
-                record: record::view(&clip[v], &matrix[v], &projection[v], frame.settings.time as f32, target),
+                record: record::view(&clip[v], &matrix[v], &projection[v], frame.settings.time as f32, target, bias),
                 first,
                 count: self.draws.len() as u32 - first,
             });

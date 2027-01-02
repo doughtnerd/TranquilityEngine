@@ -32,7 +32,9 @@ const VARIANT_COUNT: usize = 400;
 ///
 /// Seam S3 of milestone CM4 pinned the geometry texts' two again, for the instance's record of 160 bytes (`struct
 /// Instance`, the `LIT_*` constants and their notes) and the second UV set's variants with a lightmap, which are new.
-const GEOMETRY_DIGEST: u64 = 0xa1b4_57db_6ffb_87ad;
+/// The temporal upscaler pinned all four again: every variant declares the view's whole record (`struct View`), and reads
+/// its material's textures with the view's bias of their levels (`textureSampleBias`, `geometry.wgsl`).
+const GEOMETRY_DIGEST: u64 = 0x85d0_1286_2e6c_47ed;
 /// The same over every variant's colour text (before seam S0h, `0x7bc1_64d4_ccdb_5341`).
 ///
 /// The colour texts' two digests were pinned again by seam S3 of milestone CM4 (from `0xe137_5088_ad65_3b1d` and
@@ -65,15 +67,15 @@ const GEOMETRY_DIGEST: u64 = 0xa1b4_57db_6ffb_87ad;
 /// pixel (`lighting/lights.wgsl`), and `lighting/screen.wgsl` adds what it lit. No geometry text moved.
 /// Finding K126 pinned both again: the suns' receiver (`lighting/cascades.wgsl`) has their bias, and `lighting/lights.wgsl`
 /// gives it the surface's normal. No geometry text moved.
-const COLOUR_DIGEST: u64 = 0xf93a_9514_667c_bfdd;
+const COLOUR_DIGEST: u64 = 0xc921_104f_6e05_31dd;
 
 /// The geometry digest over the same texts less their slot marker lines (`//@slot <name>`, comments), **computed on
 /// the templates as they were before the slots** (seam S0h's base). The slots moved eleven markers under the
 /// composer's conditionals, so [`GEOMETRY_DIGEST`] and [`COLOUR_DIGEST`] were pinned again then; these two were not,
 /// and never are for a change that adds slots: they show that no line of code moved.
-const GEOMETRY_CODE_DIGEST: u64 = 0xc3f2_dbb8_98a7_e505;
+const GEOMETRY_CODE_DIGEST: u64 = 0xb160_2eea_5f37_5135;
 /// The same for the colour texts.
-const COLOUR_CODE_DIGEST: u64 = 0xed78_9486_ae1e_ec15;
+const COLOUR_CODE_DIGEST: u64 = 0xad58_ce0a_d1e7_ee05;
 
 fn digest(texts: &[(GeometryVariant, String)]) -> u64 {
     let mut bytes = Vec::new();

@@ -22,8 +22,10 @@ struct DecalView {
     view: mat4x4f,
     // View to world.
     inverse_view: mat4x4f,
-    // x: 1 for an orthographic camera, 0 for a perspective one; yzw: 0.
+    // x: 1 for an orthographic camera, 0 for a perspective one; yzw: a registered shader's (`decals_graph.wgsl`).
     kind: vec4f,
+    // x: what a decal's textures are read by past their level (`geometry.wgsl`'s `mip_bias`).
+    bias: vec4f,
 }
 
 // One decal of the frame.
@@ -254,9 +256,9 @@ fn fragment_decal(in: DecalVertex) -> DecalOut {
 
     // sampled before anything is discarded: a texture's level comes from the pixels beside this one
     let texture_uv = transform_uv(uv, material.uv_transform, material.extra.zw);
-    let base_texel = textureSample(base_colour_texture, base_colour_sampler, texture_uv);
-    var normal_texel = textureSample(normal_texture, normal_sampler, texture_uv).xyz;
-    let mask_texel = textureSample(mask_texture, mask_sampler, texture_uv);
+    let base_texel = textureSampleBias(base_colour_texture, base_colour_sampler, texture_uv, camera.bias.x);
+    var normal_texel = textureSampleBias(normal_texture, normal_sampler, texture_uv, camera.bias.x).xyz;
+    let mask_texel = textureSampleBias(mask_texture, mask_sampler, texture_uv, camera.bias.x);
     let dp1 = dpdx(world);
     let dp2 = -dpdy(world);
     // the drawn faces are the box's far ones, back faces: Babylon turns the UV round on those (bumpFragment 13)

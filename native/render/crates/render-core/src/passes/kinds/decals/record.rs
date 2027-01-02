@@ -7,7 +7,7 @@ use render_abi::tables::{decal_blend, decal_flags};
 /// The words of a decal's record (`Decal`).
 pub const DECAL_WORDS: usize = 48;
 /// The words of a view's record (`DecalView`).
-pub const VIEW_WORDS: usize = 52;
+pub const VIEW_WORDS: usize = 56;
 
 /// The bits of `Decal.flags` in the shader.
 pub mod bits {
@@ -131,12 +131,13 @@ pub fn view(
     projection: &[f32; 16],
     time: f32,
     size: [u32; 2],
+    mip_bias: f32,
 ) -> [u32; VIEW_WORDS] {
     let mut out = [0u32; VIEW_WORDS];
     let world = camera_world(view);
     let orthographic = if projection[15] == 1.0 { 1.0 } else { 0.0 };
     let kind = [orthographic, time, size[0] as f32, size[1] as f32];
-    let values = view_projection.iter().chain(view).chain(&world).chain(&kind);
+    let values = view_projection.iter().chain(view).chain(&world).chain(&kind).chain(core::iter::once(&mip_bias));
     for (word, value) in out.iter_mut().zip(values) {
         *word = value.to_bits();
     }
@@ -223,12 +224,12 @@ mod tests {
         let mut projection = [0.0; 16];
         projection[11] = 1.0;
         let kind = |projection: &[f32; 16]| {
-            let words = view(&camera, &camera, projection, 2.5, [640, 360]);
-            [48, 49, 50, 51].map(|at| f32::from_bits(words[at]))
+            let words = view(&camera, &camera, projection, 2.5, [640, 360], -0.9);
+            [48, 49, 50, 51, 52].map(|at| f32::from_bits(words[at]))
         };
-        assert_eq!(kind(&projection), [0.0, 2.5, 640.0, 360.0]);
+        assert_eq!(kind(&projection), [0.0, 2.5, 640.0, 360.0, -0.9]);
         (projection[11], projection[15]) = (0.0, 1.0);
-        assert_eq!(kind(&projection), [1.0, 2.5, 640.0, 360.0]);
+        assert_eq!(kind(&projection), [1.0, 2.5, 640.0, 360.0, -0.9]);
     }
 
     #[test]
