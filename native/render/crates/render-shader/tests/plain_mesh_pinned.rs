@@ -48,9 +48,9 @@ const GEOMETRY_ALL: u64 = 0x4995_f789_bcaa_961d;
 /// pixel (`lighting/lights.wgsl`), and `lighting/screen.wgsl` adds what it lit. No geometry text moved.
 /// Finding K126 pinned both again: the suns' receiver (`lighting/cascades.wgsl`) has their bias, and `lighting/lights.wgsl`
 /// gives it the surface's normal. No geometry text and no caster's moved.
-const COLOUR_ALL: u64 = 0x348b_380e_ecb3_e79d;
+const COLOUR_ALL: u64 = 0xe7f9_b2c3_3444_32b5;
 /// The geometry and colour texts of [`code_variants`] with [`SCENE_CODE`] placed, in that order.
-const SCENE_WITH_CODE: u64 = 0x3a43_5f1d_1b28_924b;
+const SCENE_WITH_CODE: u64 = 0xdba1_84ec_995d_f58d;
 /// Both casters' texts, the cascades' first, for every set of their names, each after its set (2 bytes, LE).
 ///
 /// Task D9s of milestone CM4 pinned this and [`CASTERS_WITH_CODE`] again (from `0xe1b4_68c4_2910_dc7d` and

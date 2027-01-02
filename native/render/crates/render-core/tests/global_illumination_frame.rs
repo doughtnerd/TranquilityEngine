@@ -77,9 +77,10 @@ fn a_frame_lights_the_world_gathers_the_view_and_keeps_its_colour() {
     assert_eq!(frame.order(&order), order);
     assert_eq!(kernels(&lit, &frame, WORLD), ["voxel_light", "probe_trace", "probe_publish"]);
     assert_eq!(kernels(&lit, &frame, GATHER), STEADY);
-    // 640 by 360: 40 by 23 probes on the screen, and the pixels in groups of 8
-    let [probes, pixels] = [[5, 3, 1], [80, 45, 1]];
-    assert_eq!(groups(frame.compute(GATHER)), [probes, [920, 1, 1], [920, 1, 1], [920, 1, 1], [920, 1, 1], pixels, pixels, pixels, pixels, pixels]);
+    // 640 by 360: 40 by 23 probes on the screen, and the pixels in groups of 8; a ray of a
+    // reflection for each two by two of them
+    let [probes, pixels, rays] = [[5, 3, 1], [80, 45, 1], [40, 23, 1]];
+    assert_eq!(groups(frame.compute(GATHER)), [probes, [920, 1, 1], [920, 1, 1], [920, 1, 1], [920, 1, 1], pixels, rays, pixels, pixels, pixels]);
     let levels = [[80, 45, 1], [40, 23, 1], [20, 12, 1], [10, 6, 1], [5, 3, 1], [3, 2, 1]];
     assert_eq!(groups(frame.compute(KEEP)), levels);
     assert_eq!((gi::laid(&frame), gi::layers(&lit, &frame, 1)), (1, vec![[0, 1]]));

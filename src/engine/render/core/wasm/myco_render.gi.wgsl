@@ -2149,11 +2149,14 @@ fn mycoPlanarReceiverPixel(flags: f32) -> bool {
 fn giReflectionTraces(roughness: f32, maxRoughness: f32, sky: bool, planar: bool) -> bool {
   return !sky && !planar && roughness <= maxRoughness;
 }
+fn giQuarterX(frame: u32) -> u32 {
+  return frame & 1u;
+}
+fn giQuarterY(frame: u32) -> u32 {
+  return ((frame >> 1u) ^ frame) & 1u;
+}
 fn giQuarterTraces(x: u32, y: u32, frame: u32) -> bool {
-  var k: u32 = frame % 4u;
-  var ox: u32 = k & 1u;
-  var oy: u32 = (k >> 1u) ^ (k & 1u);
-  return (x & 1u) == ox && (y & 1u) == oy;
+  return (x & 1u) == giQuarterX(frame) && (y & 1u) == giQuarterY(frame);
 }
 fn giReflectionAlpha(roughness: f32) -> f32 {
   return max(roughness * roughness, 0.002);
@@ -2944,42 +2947,27 @@ fn gatherIntegrate(@builtin(global_invocation_id) id: vec3u) {
   textureStore(gatherDiffuseOut, vec2i(id.xy), vec4f(g.diffuse, select(GI_WORLD_PROBE_SAMPLE, 1.0, g.probed)));
   textureStore(gatherSpecularOut, vec2i(id.xy), vec4f(g.specular, 1.0));
 }
-var<workgroup> tileTraces: atomic<u32>;
 var<workgroup> tileRays: atomic<u32>;
-fn giPixelTraces(px: vec2u, s: GiPixel) -> bool {
-  if (!giReflectionTraces(s.roughness, view.maxRoughness, s.sky, s.planar)) {
-    return false;
-  }
-  return (view.flags & GI_VIEW_REFLECTIONS_FULL) != 0u || giQuarterTraces(px.x, px.y, view.frame);
-}
 @compute @workgroup_size(8, 8)
 fn reflectionTrace(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_index) lid: u32) {
-  if (lid == 0u) {
-    atomicStore(&tileTraces, 0u);
-    atomicStore(&tileRays, 0u);
-  }
-  workgroupBarrier();
   let size = vec2u(view.size);
-  let inside = id.x < size.x && id.y < size.y;
-  var s: GiPixel;
-  s.sky = true;
-  var traces = false;
-  if (inside) {
-    s = giPixelAt(id.xy);
-    traces = giPixelTraces(id.xy, s);
-    if (traces) {
-      atomicAdd(&tileTraces, 1u);
+  var px = id.xy;
+  if ((view.flags & GI_VIEW_REFLECTIONS_FULL) == 0u) {
+    let turn = vec2u(giQuarterX(view.frame), giQuarterY(view.frame));
+    px = 2u * id.xy + turn;
+    for (var k = 1u; k < 4u; k++) {
+      textureStore(reflectionOut, vec2i(2u * id.xy + (turn ^ vec2u(k & 1u, k >> 1u))), vec4f(0.0, 0.0, 0.0, -1.0));
     }
   }
-  let tileHasRays = workgroupUniformLoad(&tileTraces) != 0u;
-  if (inside) {
-    if (!tileHasRays || !traces) {
-      textureStore(reflectionOut, vec2i(id.xy), vec4f(0.0, 0.0, 0.0, -1.0));
+  if (px.x < size.x && px.y < size.y) {
+    let s = giPixelAt(px);
+    if (!giReflectionTraces(s.roughness, view.maxRoughness, s.sky, s.planar)) {
+      textureStore(reflectionOut, vec2i(px), vec4f(0.0, 0.0, 0.0, -1.0));
     } else {
       let alpha = giReflectionAlpha(s.roughness);
       let basis = giBasis(s.normal);
       let ve = normalize(s.toEye * basis);
-      let seed = (id.x + id.y * size.x) * 9781u + view.frame * 6271u;
+      let seed = (px.x + px.y * size.x) * 9781u + view.frame * 6271u;
       let h = giSampleVndf(ve, alpha, giHash(seed), giHash(seed + 1u));
       var l = reflect(-s.toEye, basis * h);
       if (dot(l, s.normal) <= 0.0) {
@@ -2988,8 +2976,8 @@ fn reflectionTrace(@builtin(global_invocation_id) id: vec3u, @builtin(local_invo
       let bias = max(0.02, s.depth * 0.003);
       let origin = s.world + s.normal * bias;
       let r = giTraceRay(origin, s.normal, l, min(view.reflectionDistance, s.depth), view.reflectionDistance, giHash(seed + 2u), s.roughness * 4.0);
-      textureStore(reflectionOut, vec2i(id.xy), vec4f(r.radiance, r.distance));
-      textureStore(reflectionRayOut, vec2i(id.xy), vec4f(giOctEncode(l), 0.0, 0.0));
+      textureStore(reflectionOut, vec2i(px), vec4f(r.radiance, r.distance));
+      textureStore(reflectionRayOut, vec2i(px), vec4f(giOctEncode(l), 0.0, 0.0));
       atomicAdd(&tileRays, 1u);
     }
   }
@@ -3011,17 +2999,24 @@ struct GiResolved {
   coverage: f32,
 }
 fn giResolveReflection(px: vec2i, s: GiPixel) -> GiResolved {
-  let radius = select(2, 1, (view.flags & GI_VIEW_REFLECTIONS_FULL) != 0u);
+  var first = vec2i(-1);
+  var last = 1;
+  var apart = 1;
+  if ((view.flags & GI_VIEW_REFLECTIONS_FULL) == 0u) {
+    first = vec2i((vec2u(px) & vec2u(1u)) ^ vec2u(giQuarterX(view.frame), giQuarterY(view.frame))) - vec2i(2);
+    last = 2;
+    apart = 2;
+  }
   var hits: array<vec4f, 9>;
   var directions: array<vec3f, 9>;
   var normals: array<vec3f, 9>;
   var eyes: array<vec3f, 9>;
   var lobes: array<vec2f, 9>;
   var count = 0u;
-  for (var j = -radius; j <= radius; j++) {
-    for (var i = -radius; i <= radius; i++) {
+  for (var j = first.y; j <= last; j += apart) {
+    for (var i = first.x; i <= last; i += apart) {
       let q = px + vec2i(i, j);
-      if (any(q < vec2i(0)) || any(q >= vec2i(view.size)) || count >= 9u) {
+      if (any(q < vec2i(0)) || any(q >= vec2i(view.size))) {
         continue;
       }
       let hit = textureLoad(reflectionTex, q, 0);

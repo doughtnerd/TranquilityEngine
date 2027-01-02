@@ -176,7 +176,9 @@ export class GiViewPass {
       this.run(pass, s, p, "screenProbeFilter", fx, fy);
       this.run(pass, s, p, "gatherIntegrate", px, py);
       if (this.reflections !== "off") {
-        this.run(pass, s, p, "reflectionTrace", px, py);
+        // An invocation a ray: a pixel's, or a 2 x 2's.
+        if (this.reflections === "full") this.run(pass, s, p, "reflectionTrace", px, py);
+        else this.run(pass, s, p, "reflectionTrace", (s.width + 15) >> 4, (s.height + 15) >> 4);
         this.run(pass, s, p, "reflectionResolve", px, py);
       }
       this.run(pass, s, p, "gatherHistory", px, py);

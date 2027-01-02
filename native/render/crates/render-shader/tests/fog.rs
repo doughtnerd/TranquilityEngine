@@ -570,6 +570,87 @@ fn lamps(row: &mut LightingRow, lamps: &[LightRecord]) -> [Vec<u32>; 2] {
     [records, clusters]
 }
 
+/// What the shape `shape` of an area light fills of the sky at `place`, steradians: each small piece of what shines there,
+/// its size by the cosine of its slant over its distance squared. The light is at the origin, shines along -Z, `size` wide
+/// along X and high along Y.
+fn sky_filled(shape: u8, size: [f64; 2], place: V3) -> f64 {
+    const STEPS: usize = 400;
+    let middle = |i: usize| (i as f64 + 0.5) / STEPS as f64;
+    let piece = |at: V3, normal: V3, area: f64| {
+        let way = add(place, at, -1.0);
+        let squared = dot(way, way);
+        (dot(way, normal) / squared.sqrt()).max(0.0) * area / squared
+    };
+    let steps = || (0..STEPS).flat_map(|i| (0..STEPS).map(move |j| (i, j)));
+    let pieces = (STEPS * STEPS) as f64;
+    let round = |(i, j): (usize, usize)| {
+        let (radius, turn) = (middle(i).sqrt(), middle(j) * std::f64::consts::TAU);
+        [radius * turn.cos(), radius * turn.sin()]
+    };
+    match shape {
+        0 => {
+            let of = |(i, j)| [(middle(i) - 0.5) * size[0], (middle(j) - 0.5) * size[1], 0.0];
+            steps().map(|at| piece(of(at), [0.0, 0.0, -1.0], size[0] * size[1] / pieces)).sum()
+        }
+        1 => {
+            let area = std::f64::consts::PI * size[0] * size[1] / 4.0 / pieces;
+            steps().map(round).map(|[x, y]| piece([x * size[0] / 2.0, y * size[1] / 2.0, 0.0], [0.0, 0.0, -1.0], area)).sum()
+        }
+        _ => {
+            let (length, radius) = (size[0], size[1] / 2.0);
+            let side: f64 = steps()
+                .map(|(i, j)| {
+                    let turn = middle(j) * std::f64::consts::TAU;
+                    let out = [0.0, turn.cos(), turn.sin()];
+                    let at = [(middle(i) - 0.5) * length, out[1] * radius, out[2] * radius];
+                    piece(at, out, length * std::f64::consts::TAU * radius / pieces)
+                })
+                .sum();
+            let end = |way: f64| -> f64 {
+                let area = std::f64::consts::PI * radius * radius / pieces;
+                steps().map(round).map(|[y, z]| piece([way * length / 2.0, y * radius, z * radius], [way, 0.0, 0.0], area)).sum()
+            };
+            side + end(1.0) + end(-1.0)
+        }
+    }
+}
+
+/// The air takes an area light's light from all round: what its shape fills of the sky, a rectangle's exactly and a disc's
+/// and a tube's within a few parts in a hundred, near and far.
+#[test]
+fn an_area_light_gives_the_air_what_its_shape_fills_of_the_sky() {
+    let mut kernel = scatterer(&View::new(), &LightingRow::NONE, whole_shares());
+    // the shape, its size, where it is seen from and how far off it may be
+    for (shape, size, place, off) in [
+        (0u8, [2.0, 1.0], [0.3, -0.2, -0.05], 1e-3),
+        (0, [2.0, 1.0], [0.3, -0.2, -0.8], 1e-3),
+        (0, [2.0, 1.0], [3.0, 1.0, -0.6], 1e-3),
+        (0, [0.2, 0.1], [4.0, -3.0, -8.0], 2e-3),
+        (1, [1.0, 1.0], [0.1, 0.2, -0.3], 0.03),
+        (1, [1.0, 0.4], [0.5, 0.2, -1.5], 0.03),
+        (1, [0.2, 0.2], [2.0, -3.0, -6.0], 0.01),
+        (2, [2.0, 0.1], [0.3, 0.06, 0.0], 0.05),
+        (2, [2.0, 0.1], [0.7, -0.3, 0.4], 0.02),
+        (2, [2.0, 0.1], [3.0, 1.0, 2.0], 0.02),
+        (2, [2.0, 0.1], [1.6, 0.0, 0.01], 0.05),
+        (2, [0.3, 0.2], [0.5, 2.0, 0.7], 0.03),
+    ] {
+        let record = LightRecord {
+            kind: LightRecord::kind(AREA, shape, 0),
+            tangent: [1.0, 0.0, 0.0],
+            direction: [0.0, 0.0, -1.0],
+            size: size.map(|side| side as f32),
+            ..LightRecord::default()
+        };
+        kernel.bind("lights", record.words().to_vec());
+        kernel.bind("clusters", vec![0, 0]);
+        let light: Vec<u32> = kernel.call("local_light", &[0]).into_iter().map(word).collect();
+        let got = numbers(&kernel.call("area_in_air", &[light, floats(&place)].concat()));
+        let want = sky_filled(shape, size, place);
+        near(&got, &[want; 3], off, 0.0, &format!("{shape} {size:?} from {place:?}"));
+    }
+}
+
 /// The inverse square of a froxel lit at `p`, whose slice begins and ends and whose half width is `slice`: the mean, in
 /// small steps along the slice, of the bounded one (`src/engine/render/fog/froxelFalloff.ts`).
 fn falloff(to: V3, ray: V3, slice: V3) -> f64 {

@@ -3120,3 +3120,14 @@ their own entries above.
 - **CM3's exit, the timed row of Night City (High, 1920 x 1080, two launches, one each way round; the core at full scale, Babylon at 0.667, 2.25 times fewer
   pixels):** renderer CPU 17 to 22 ms on Babylon, 12 to 17 on the core; **GPU 36 to 38 against 152 to 153**: global illumination 74, the volumetric fog 29,
   many lights 19, colour 14, virtual shadows 4.4, occlusion 2.2, anti-aliasing 1.7. A launch takes eight minutes: give `--order ab` and `--order ba` apart.
+- **Where Night City's GPU time goes (2027-01-02, laptop, `3bb2591af`, view `city`, one setting turned off at a time with `times.mjs --set`).** Of 149 ms: bounced light 70,
+  of which the reflections are 50; the fog 29, of which the 24 neon tubes are 18.5; many lights 20; colour 18; virtual shadows 3.5. Babylon's reflections take
+  0.8 ms on the same view, but its wet road mirrors nothing (the puddles mirror the street in the core), so few of its pixels send a ray.
+- **Two fixes of it.** *Reflections:* at quarter rate the trace ran for every pixel and three in four returned at once, so three in four of the GPU's lanes
+  stood idle while the fourth walked its ray. The kernel now runs once for each two by two (Lumen compacts its tiles and rays for the same reason). Same rays,
+  same picture. *Fog:* each of a froxel's area lights went through the surfaces' polygon and tube integral, with its tables. Air has no normal to
+  integrate about: what it gets is the light's radiance times the solid angle it fills, which has a closed form for a rectangle (Van Oosterom and Strackee 1983)
+  and nearly one for a tube. So the fog by a tube is a little brighter than it was, and right (checked against integrating over the shape by brute force).
+  Godot integrates a cosine about the nearest point there; Epic's documents only say that rect lights light the fog.
+  Checks: the GI ones, the whole of `render-shader` (its pins of the colour text taken again: `light_about` has one argument more), the passes of
+  `render-core` and its fog, light and colour tests, one typecheck, `--check`, 52 modules through Tint, no messages.

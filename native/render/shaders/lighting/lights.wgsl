@@ -308,8 +308,8 @@ fn lights_about(p: LitPoint) -> LightWalk {
 }
 
 // Light `at` of `walk`. One of the cluster's that does not reach `p` is on no layer, and lights nothing; nor does one with a
-// mark of `taken`.
-fn light_about(p: LitPoint, walk: LightWalk, at: u32, taken: u32) -> Light {
+// mark of `taken`, unless it is of the kind `but` (`LIGHT_SUN`: whatever its kind).
+fn light_about(p: LitPoint, walk: LightWalk, at: u32, taken: u32, but: u32) -> Light {
     if (at < walk.suns) {
         return sun_light(at, p.position);
     }
@@ -317,7 +317,8 @@ fn light_about(p: LitPoint, walk: LightWalk, at: u32, taken: u32) -> Light {
     let is_found = local >= walk.endless.y;
     let reference = select(walk.endless.x + local, walk.found.x + (local - walk.endless.y), is_found);
     // (a word of a light the pixel leaves to another pass, where the whole is twenty)
-    if ((lights[light_record(reference) + 3u].w & taken) != 0u) {
+    let word = lights[light_record(reference) + 3u].w;
+    if ((word & taken) != 0u && (word & 7u) != but) {
         return Light();
     }
     if (is_found && !light_in_reach(p, reference)) {
@@ -333,7 +334,7 @@ fn direct_light(p: LitPoint) -> Lobes {
     let walk = lights_about(p);
     let taken = select(0u, LIGHT_SAMPLED, many_lit(p));
     for (var at = 0u; at < walk.count; at++) {
-        add_light(p, light_about(p, walk, at, taken), &sum);
+        add_light(p, light_about(p, walk, at, taken, LIGHT_SUN), &sum);
     }
     return sum;
 }

@@ -6,8 +6,7 @@
  * - **Which pixels trace** (`giReflectionTraces`, `giQuarterTraces`): at or below `maxRoughnessToTrace`, and not a
  *   planar probe's receiver (ADR 0785 §1.4, T24: the geometry pass's flag, `render/geometryFlags.ts`; the planar view is
  *   that pixel's reflection, so it costs no ray); at `full`
- *   every such pixel, at `quarter` one of each 2 × 2 a frame, in turn. The kernel runs in 8 × 8 tiles and a tile with
- *   no such pixel returns at once (p. 186).
+ *   every such pixel, at `quarter` one of each 2 × 2 a frame, in turn (`giQuarterX`, `giQuarterY`).
  * - **The ray**: the GGX lobe's visible normals (Heitz, "Sampling the GGX Distribution of Visible Normals", JCGT 7(4),
  *   2018), so no sample faces away from the eye, in the pixel's tangent frame (Duff et al., "Building an Orthonormal
  *   Basis, Revisited", JCGT 6(1), 2017); its pdf over reflected directions is `D_v(H) / (4 V·H)` (`giLobePdf`), which
@@ -22,12 +21,17 @@ FN(KB, giReflectionTraces, KF roughness, KF maxRoughness, KB sky, KB planar) {
   return !sky && !planar && roughness <= maxRoughness;
 }
 
-// At quarter rate: whether pixel (x, y) is this frame's pixel of its 2 x 2 (each in turn over four frames).
+// At quarter rate: which of a 2 x 2's columns and rows this frame's pixel stands in (each pixel in turn over four frames).
+FN(KU, giQuarterX, KU frame) {
+  return frame & 1u;
+}
+FN(KU, giQuarterY, KU frame) {
+  return ((frame >> 1u) ^ frame) & 1u;
+}
+
+// At quarter rate: whether pixel (x, y) is this frame's pixel of its 2 x 2.
 FN(KB, giQuarterTraces, KU x, KU y, KU frame) {
-  VAR(KU, k) = frame % 4u;
-  VAR(KU, ox) = k & 1u;
-  VAR(KU, oy) = (k >> 1u) ^ (k & 1u);
-  return (x & 1u) == ox && (y & 1u) == oy;
+  return (x & 1u) == giQuarterX(frame) && (y & 1u) == giQuarterY(frame);
 }
 
 // The GGX alpha a reflection is sampled and weighed with (a mirror's is not 0).

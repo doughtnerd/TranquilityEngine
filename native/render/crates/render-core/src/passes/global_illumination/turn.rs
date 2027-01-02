@@ -112,6 +112,8 @@ impl Turn {
             Step::Trace | Step::FilterFirst | Step::FilterAgain | Step::Filter => {
                 [probes.count().min(layout::GI_DISPATCH_FOLD), probes.count().div_ceil(layout::GI_DISPATCH_FOLD)]
             }
+            // (an invocation a ray: one for each two by two pixels)
+            Step::Reflect if gather.reflections.is_some_and(|rays| !rays.full) => over(size.map(|side| side.div_ceil(2))),
             _ => over(size),
         }
     }

@@ -65,7 +65,7 @@ const GEOMETRY_DIGEST: u64 = 0xa1b4_57db_6ffb_87ad;
 /// pixel (`lighting/lights.wgsl`), and `lighting/screen.wgsl` adds what it lit. No geometry text moved.
 /// Finding K126 pinned both again: the suns' receiver (`lighting/cascades.wgsl`) has their bias, and `lighting/lights.wgsl`
 /// gives it the surface's normal. No geometry text moved.
-const COLOUR_DIGEST: u64 = 0x72ff_a140_a041_82ed;
+const COLOUR_DIGEST: u64 = 0xf93a_9514_667c_bfdd;
 
 /// The geometry digest over the same texts less their slot marker lines (`//@slot <name>`, comments), **computed on
 /// the templates as they were before the slots** (seam S0h's base). The slots moved eleven markers under the
@@ -73,7 +73,7 @@ const COLOUR_DIGEST: u64 = 0x72ff_a140_a041_82ed;
 /// and never are for a change that adds slots: they show that no line of code moved.
 const GEOMETRY_CODE_DIGEST: u64 = 0xc3f2_dbb8_98a7_e505;
 /// The same for the colour texts.
-const COLOUR_CODE_DIGEST: u64 = 0x0fd0_4e53_33a5_a2d5;
+const COLOUR_CODE_DIGEST: u64 = 0xed78_9486_ae1e_ec15;
 
 fn digest(texts: &[(GeometryVariant, String)]) -> u64 {
     let mut bytes = Vec::new();

@@ -127,7 +127,15 @@ struct GiResolved {
 
 // The reflection of pixel px, whose surface is s, from the rays traced around it.
 fn giResolveReflection(px: vec2i, s: GiPixel) -> GiResolved {
-  let radius = select(2, 1, (view.flags & GI_VIEW_REFLECTIONS_FULL) != 0u);
+  // Every pixel of the 3 x 3; or, at quarter rate, those of the 5 x 5 whose turn it was: every other one each way.
+  var first = vec2i(-1);
+  var last = 1;
+  var apart = 1;
+  if ((view.flags & GI_VIEW_REFLECTIONS_FULL) == 0u) {
+    first = vec2i((vec2u(px) & vec2u(1u)) ^ vec2u(giQuarterX(view.frame), giQuarterY(view.frame))) - vec2i(2);
+    last = 2;
+    apart = 2;
+  }
   // The rays, and of the pixels that sent them the normal, the way to the eye, the lobe and the likeness.
   var hits: array<vec4f, 9>;
   var directions: array<vec3f, 9>;
@@ -135,10 +143,10 @@ fn giResolveReflection(px: vec2i, s: GiPixel) -> GiResolved {
   var eyes: array<vec3f, 9>;
   var lobes: array<vec2f, 9>;
   var count = 0u;
-  for (var j = -radius; j <= radius; j++) {
-    for (var i = -radius; i <= radius; i++) {
+  for (var j = first.y; j <= last; j += apart) {
+    for (var i = first.x; i <= last; i += apart) {
       let q = px + vec2i(i, j);
-      if (any(q < vec2i(0)) || any(q >= vec2i(view.size)) || count >= 9u) {
+      if (any(q < vec2i(0)) || any(q >= vec2i(view.size))) {
         continue;
       }
       let hit = textureLoad(reflectionTex, q, 0);

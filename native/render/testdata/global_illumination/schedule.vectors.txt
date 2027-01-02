@@ -933,7 +933,7 @@ step screenProbeFilterFirst 920 1
 step screenProbeFilterAgain 920 1
 step screenProbeFilter 920 1
 step gatherIntegrate 80 45
-step reflectionTrace 80 45
+step reflectionTrace 40 23
 step reflectionResolve 80 45
 step gatherHistory 80 45
 step diffuseBilateral 80 45
@@ -949,7 +949,7 @@ step screenProbeFilterFirst 920 1
 step screenProbeFilterAgain 920 1
 step screenProbeFilter 920 1
 step gatherIntegrate 80 45
-step reflectionTrace 80 45
+step reflectionTrace 40 23
 step reflectionResolve 80 45
 step gatherHistory 80 45
 step diffuseBilateral 80 45
@@ -965,7 +965,7 @@ step screenProbeFilterFirst 920 1
 step screenProbeFilterAgain 920 1
 step screenProbeFilter 920 1
 step gatherIntegrate 80 45
-step reflectionTrace 80 45
+step reflectionTrace 40 23
 step reflectionResolve 80 45
 step gatherHistory 80 45
 step diffuseBilateral 80 45
@@ -981,7 +981,7 @@ step screenProbeFilterFirst 920 1
 step screenProbeFilterAgain 920 1
 step screenProbeFilter 920 1
 step gatherIntegrate 80 45
-step reflectionTrace 80 45
+step reflectionTrace 40 23
 step reflectionResolve 80 45
 step gatherHistory 80 45
 step reflectionBilateral 80 45
@@ -996,7 +996,7 @@ step screenProbeFilterFirst 920 1
 step screenProbeFilterAgain 920 1
 step screenProbeFilter 920 1
 step gatherIntegrate 80 45
-step reflectionTrace 80 45
+step reflectionTrace 40 23
 step reflectionResolve 80 45
 step gatherHistory 80 45
 step reflectionBilateral 80 45
@@ -1011,7 +1011,7 @@ step screenProbeFilterFirst 920 1
 step screenProbeFilterAgain 920 1
 step screenProbeFilter 920 1
 step gatherIntegrate 80 45
-step reflectionTrace 80 45
+step reflectionTrace 40 23
 step reflectionResolve 80 45
 step gatherHistory 80 45
 step reflectionBilateral 80 45
@@ -1026,7 +1026,7 @@ step screenProbeFilterFirst 920 1
 step screenProbeFilterAgain 920 1
 step screenProbeFilter 920 1
 step gatherIntegrate 80 45
-step reflectionTrace 80 45
+step reflectionTrace 40 23
 step reflectionResolve 80 45
 step gatherHistory 80 45
 step reflectionBilateral 80 45
@@ -1041,7 +1041,7 @@ step screenProbeFilterFirst 920 1
 step screenProbeFilterAgain 920 1
 step screenProbeFilter 920 1
 step gatherIntegrate 80 45
-step reflectionTrace 80 45
+step reflectionTrace 40 23
 step reflectionResolve 80 45
 step gatherHistory 80 45
 step reflectionBilateral 80 45
@@ -1056,7 +1056,7 @@ step screenProbeFilterFirst 920 1
 step screenProbeFilterAgain 920 1
 step screenProbeFilter 920 1
 step gatherIntegrate 80 45
-step reflectionTrace 80 45
+step reflectionTrace 40 23
 step reflectionResolve 80 45
 step gatherHistory 80 45
 step reflectionBilateral 80 45
@@ -1071,7 +1071,7 @@ step screenProbeFilterFirst 920 1
 step screenProbeFilterAgain 920 1
 step screenProbeFilter 920 1
 step gatherIntegrate 80 45
-step reflectionTrace 80 45
+step reflectionTrace 40 23
 step reflectionResolve 80 45
 step gatherHistory 80 45
 step reflectionBilateral 80 45
@@ -1086,7 +1086,7 @@ step screenProbeFilterFirst 920 1
 step screenProbeFilterAgain 920 1
 step screenProbeFilter 920 1
 step gatherIntegrate 80 45
-step reflectionTrace 80 45
+step reflectionTrace 40 23
 step reflectionResolve 80 45
 step gatherHistory 80 45
 step reflectionBilateral 80 45
@@ -1101,7 +1101,7 @@ step screenProbeFilterFirst 920 1
 step screenProbeFilterAgain 920 1
 step screenProbeFilter 920 1
 step gatherIntegrate 80 45
-step reflectionTrace 80 45
+step reflectionTrace 40 23
 step reflectionResolve 80 45
 step gatherHistory 80 45
 step reflectionBilateral 80 45
@@ -1116,7 +1116,7 @@ step screenProbeFilterFirst 920 1
 step screenProbeFilterAgain 920 1
 step screenProbeFilter 920 1
 step gatherIntegrate 80 45
-step reflectionTrace 80 45
+step reflectionTrace 40 23
 step reflectionResolve 80 45
 step gatherHistory 80 45
 step reflectionBilateral 80 45
@@ -1131,7 +1131,7 @@ step screenProbeFilterFirst 920 1
 step screenProbeFilterAgain 920 1
 step screenProbeFilter 920 1
 step gatherIntegrate 80 45
-step reflectionTrace 80 45
+step reflectionTrace 40 23
 step reflectionResolve 80 45
 step gatherHistory 80 45
 step reflectionBilateral 80 45
@@ -1146,7 +1146,7 @@ step screenProbeFilterFirst 920 1
 step screenProbeFilterAgain 920 1
 step screenProbeFilter 920 1
 step gatherIntegrate 80 45
-step reflectionTrace 80 45
+step reflectionTrace 40 23
 step reflectionResolve 80 45
 step gatherHistory 80 45
 step reflectionBilateral 80 45
@@ -1161,7 +1161,7 @@ step screenProbeFilterFirst 920 1
 step screenProbeFilterAgain 920 1
 step screenProbeFilter 920 1
 step gatherIntegrate 80 45
-step reflectionTrace 80 45
+step reflectionTrace 40 23
 step reflectionResolve 80 45
 step gatherHistory 80 45
 step diffuseBilateral 80 45
@@ -1177,7 +1177,7 @@ step screenProbeFilterFirst 920 1
 step screenProbeFilterAgain 920 1
 step screenProbeFilter 920 1
 step gatherIntegrate 80 45
-step reflectionTrace 80 45
+step reflectionTrace 40 23
 step reflectionResolve 80 45
 step gatherHistory 80 45
 step diffuseBilateral 80 45
@@ -1193,7 +1193,7 @@ step screenProbeFilterFirst 920 1
 step screenProbeFilterAgain 920 1
 step screenProbeFilter 920 1
 step gatherIntegrate 80 45
-step reflectionTrace 80 45
+step reflectionTrace 40 23
 step reflectionResolve 80 45
 step gatherHistory 80 45
 step diffuseBilateral 80 45
@@ -1209,7 +1209,7 @@ step screenProbeFilterFirst 920 1
 step screenProbeFilterAgain 920 1
 step screenProbeFilter 920 1
 step gatherIntegrate 80 45
-step reflectionTrace 80 45
+step reflectionTrace 40 23
 step reflectionResolve 80 45
 step gatherHistory 80 45
 step reflectionBilateral 80 45
@@ -1224,7 +1224,7 @@ step screenProbeFilterFirst 920 1
 step screenProbeFilterAgain 920 1
 step screenProbeFilter 920 1
 step gatherIntegrate 80 45
-step reflectionTrace 80 45
+step reflectionTrace 40 23
 step reflectionResolve 80 45
 step gatherHistory 80 45
 step reflectionBilateral 80 45
@@ -1240,7 +1240,7 @@ step screenProbeFilterFirst 920 1
 step screenProbeFilterAgain 920 1
 step screenProbeFilter 920 1
 step gatherIntegrate 80 45
-step reflectionTrace 80 45
+step reflectionTrace 40 23
 step reflectionResolve 80 45
 step gatherHistory 80 45
 step reflectionBilateral 80 45
@@ -1255,7 +1255,7 @@ step screenProbeFilterFirst 920 1
 step screenProbeFilterAgain 920 1
 step screenProbeFilter 920 1
 step gatherIntegrate 80 45
-step reflectionTrace 80 45
+step reflectionTrace 40 23
 step reflectionResolve 80 45
 step gatherHistory 80 45
 step reflectionBilateral 80 45
@@ -1270,7 +1270,7 @@ step screenProbeFilterFirst 920 1
 step screenProbeFilterAgain 920 1
 step screenProbeFilter 920 1
 step gatherIntegrate 80 45
-step reflectionTrace 80 45
+step reflectionTrace 40 23
 step reflectionResolve 80 45
 step gatherHistory 80 45
 step reflectionBilateral 80 45
@@ -1285,7 +1285,7 @@ step screenProbeFilterFirst 920 1
 step screenProbeFilterAgain 920 1
 step screenProbeFilter 920 1
 step gatherIntegrate 80 45
-step reflectionTrace 80 45
+step reflectionTrace 40 23
 step reflectionResolve 80 45
 step gatherHistory 80 45
 step reflectionBilateral 80 45
@@ -1300,7 +1300,7 @@ step screenProbeFilterFirst 920 1
 step screenProbeFilterAgain 920 1
 step screenProbeFilter 920 1
 step gatherIntegrate 80 45
-step reflectionTrace 80 45
+step reflectionTrace 40 23
 step reflectionResolve 80 45
 step gatherHistory 80 45
 step reflectionBilateral 80 45
@@ -1315,7 +1315,7 @@ step screenProbeFilterFirst 920 1
 step screenProbeFilterAgain 920 1
 step screenProbeFilter 920 1
 step gatherIntegrate 80 45
-step reflectionTrace 80 45
+step reflectionTrace 40 23
 step reflectionResolve 80 45
 step gatherHistory 80 45
 step reflectionBilateral 80 45
@@ -1330,7 +1330,7 @@ step screenProbeFilterFirst 920 1
 step screenProbeFilterAgain 920 1
 step screenProbeFilter 920 1
 step gatherIntegrate 80 45
-step reflectionTrace 80 45
+step reflectionTrace 40 23
 step reflectionResolve 80 45
 step gatherHistory 80 45
 step reflectionBilateral 80 45
@@ -1345,7 +1345,7 @@ step screenProbeFilterFirst 920 1
 step screenProbeFilterAgain 920 1
 step screenProbeFilter 920 1
 step gatherIntegrate 80 45
-step reflectionTrace 80 45
+step reflectionTrace 40 23
 step reflectionResolve 80 45
 step gatherHistory 80 45
 step reflectionBilateral 80 45
@@ -1360,7 +1360,7 @@ step screenProbeFilterFirst 920 1
 step screenProbeFilterAgain 920 1
 step screenProbeFilter 920 1
 step gatherIntegrate 80 45
-step reflectionTrace 80 45
+step reflectionTrace 40 23
 step reflectionResolve 80 45
 step gatherHistory 80 45
 step reflectionBilateral 80 45
@@ -1375,7 +1375,7 @@ step screenProbeFilterFirst 920 1
 step screenProbeFilterAgain 920 1
 step screenProbeFilter 920 1
 step gatherIntegrate 80 45
-step reflectionTrace 80 45
+step reflectionTrace 40 23
 step reflectionResolve 80 45
 step gatherHistory 80 45
 step reflectionBilateral 80 45
@@ -1390,7 +1390,7 @@ step screenProbeFilterFirst 920 1
 step screenProbeFilterAgain 920 1
 step screenProbeFilter 920 1
 step gatherIntegrate 80 45
-step reflectionTrace 80 45
+step reflectionTrace 40 23
 step reflectionResolve 80 45
 step gatherHistory 80 45
 step reflectionBilateral 80 45
@@ -1405,7 +1405,7 @@ step screenProbeFilterFirst 920 1
 step screenProbeFilterAgain 920 1
 step screenProbeFilter 920 1
 step gatherIntegrate 80 45
-step reflectionTrace 80 45
+step reflectionTrace 40 23
 step reflectionResolve 80 45
 step gatherHistory 80 45
 step reflectionBilateral 80 45
@@ -1420,7 +1420,7 @@ step screenProbeFilterFirst 920 1
 step screenProbeFilterAgain 920 1
 step screenProbeFilter 920 1
 step gatherIntegrate 80 45
-step reflectionTrace 80 45
+step reflectionTrace 40 23
 step reflectionResolve 80 45
 step gatherHistory 80 45
 step reflectionBilateral 80 45
@@ -1435,7 +1435,7 @@ step screenProbeFilterFirst 920 1
 step screenProbeFilterAgain 920 1
 step screenProbeFilter 920 1
 step gatherIntegrate 80 45
-step reflectionTrace 80 45
+step reflectionTrace 40 23
 step reflectionResolve 80 45
 step gatherHistory 80 45
 step diffuseBilateral 80 45
@@ -1451,7 +1451,7 @@ step screenProbeFilterFirst 920 1
 step screenProbeFilterAgain 920 1
 step screenProbeFilter 920 1
 step gatherIntegrate 80 45
-step reflectionTrace 80 45
+step reflectionTrace 40 23
 step reflectionResolve 80 45
 step gatherHistory 80 45
 step diffuseBilateral 80 45
@@ -1467,7 +1467,7 @@ step screenProbeFilterFirst 920 1
 step screenProbeFilterAgain 920 1
 step screenProbeFilter 920 1
 step gatherIntegrate 80 45
-step reflectionTrace 80 45
+step reflectionTrace 40 23
 step reflectionResolve 80 45
 step gatherHistory 80 45
 step diffuseBilateral 80 45
@@ -1483,7 +1483,7 @@ step screenProbeFilterFirst 920 1
 step screenProbeFilterAgain 920 1
 step screenProbeFilter 920 1
 step gatherIntegrate 80 45
-step reflectionTrace 80 45
+step reflectionTrace 40 23
 step reflectionResolve 80 45
 step gatherHistory 80 45
 step reflectionBilateral 80 45
@@ -1498,7 +1498,7 @@ step screenProbeFilterFirst 920 1
 step screenProbeFilterAgain 920 1
 step screenProbeFilter 920 1
 step gatherIntegrate 80 45
-step reflectionTrace 80 45
+step reflectionTrace 40 23
 step reflectionResolve 80 45
 step gatherHistory 80 45
 step reflectionBilateral 80 45
@@ -1513,7 +1513,7 @@ step screenProbeFilterFirst 920 1
 step screenProbeFilterAgain 920 1
 step screenProbeFilter 920 1
 step gatherIntegrate 80 45
-step reflectionTrace 80 45
+step reflectionTrace 40 23
 step reflectionResolve 80 45
 step gatherHistory 80 45
 step reflectionBilateral 80 45
@@ -1528,7 +1528,7 @@ step screenProbeFilterFirst 920 1
 step screenProbeFilterAgain 920 1
 step screenProbeFilter 920 1
 step gatherIntegrate 80 45
-step reflectionTrace 80 45
+step reflectionTrace 40 23
 step reflectionResolve 80 45
 step gatherHistory 80 45
 step reflectionBilateral 80 45
@@ -1543,7 +1543,7 @@ step screenProbeFilterFirst 920 1
 step screenProbeFilterAgain 920 1
 step screenProbeFilter 920 1
 step gatherIntegrate 80 45
-step reflectionTrace 80 45
+step reflectionTrace 40 23
 step reflectionResolve 80 45
 step gatherHistory 80 45
 step reflectionBilateral 80 45
@@ -1559,7 +1559,7 @@ step screenProbeFilterFirst 920 1
 step screenProbeFilterAgain 920 1
 step screenProbeFilter 920 1
 step gatherIntegrate 80 45
-step reflectionTrace 80 45
+step reflectionTrace 40 23
 step reflectionResolve 80 45
 step gatherHistory 80 45
 step diffuseBilateral 80 45
@@ -1575,7 +1575,7 @@ step screenProbeFilterFirst 920 1
 step screenProbeFilterAgain 920 1
 step screenProbeFilter 920 1
 step gatherIntegrate 80 45
-step reflectionTrace 80 45
+step reflectionTrace 40 23
 step reflectionResolve 80 45
 step gatherHistory 80 45
 step diffuseBilateral 80 45
@@ -1591,7 +1591,7 @@ step screenProbeFilterFirst 920 1
 step screenProbeFilterAgain 920 1
 step screenProbeFilter 920 1
 step gatherIntegrate 80 45
-step reflectionTrace 80 45
+step reflectionTrace 40 23
 step reflectionResolve 80 45
 step gatherHistory 80 45
 step diffuseBilateral 80 45
@@ -1607,7 +1607,7 @@ step screenProbeFilterFirst 920 1
 step screenProbeFilterAgain 920 1
 step screenProbeFilter 920 1
 step gatherIntegrate 80 45
-step reflectionTrace 80 45
+step reflectionTrace 40 23
 step reflectionResolve 80 45
 step gatherHistory 80 45
 step reflectionBilateral 80 45
@@ -1622,7 +1622,7 @@ step screenProbeFilterFirst 920 1
 step screenProbeFilterAgain 920 1
 step screenProbeFilter 920 1
 step gatherIntegrate 80 45
-step reflectionTrace 80 45
+step reflectionTrace 40 23
 step reflectionResolve 80 45
 step gatherHistory 80 45
 step reflectionBilateral 80 45
@@ -1637,7 +1637,7 @@ step screenProbeFilterFirst 920 1
 step screenProbeFilterAgain 920 1
 step screenProbeFilter 920 1
 step gatherIntegrate 80 45
-step reflectionTrace 80 45
+step reflectionTrace 40 23
 step reflectionResolve 80 45
 step gatherHistory 80 45
 step reflectionBilateral 80 45
@@ -1652,7 +1652,7 @@ step screenProbeFilterFirst 920 1
 step screenProbeFilterAgain 920 1
 step screenProbeFilter 920 1
 step gatherIntegrate 80 45
-step reflectionTrace 80 45
+step reflectionTrace 40 23
 step reflectionResolve 80 45
 step gatherHistory 80 45
 step reflectionBilateral 80 45

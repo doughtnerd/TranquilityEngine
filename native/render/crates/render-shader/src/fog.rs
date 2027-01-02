@@ -46,9 +46,10 @@ impl Module {
 
 /// The chunks that are the fog's own. (`fog/grid` and `fog/phase` are among the lighting's: a lit
 /// surface finds its slice by the one, and is fogged by the other.)
-const OWN: [(&str, &str); 2] = [
+const OWN: [(&str, &str); 3] = [
     ("fog/view", include_str!("../../../shaders/fog/view.wgsl")),
     ("fog/media", include_str!("../../../shaders/fog/media.wgsl")),
+    ("fog/area", include_str!("../../../shaders/fog/area.wgsl")),
 ];
 
 struct Library;

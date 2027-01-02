@@ -23,6 +23,7 @@
 #include <lighting/captures>
 #include <lighting/screen>
 #include <fog/media>
+#include <fog/area>
 
 // The light of the many lights' table that a froxel of two of the fog's slices turns to the camera, its slices side by
 // side (`render-core/src/passes/many_lights/volume.rs`), in a view that has it: `view.ambient.w` slices a row, below 0
@@ -30,8 +31,6 @@
 @group(1) @binding(4) var many_volume: texture_2d<f32>;
 
 @group(2) @binding(0) var scattered: texture_storage_3d<rgba16float, write>;
-
-const PI: f32 = 3.14159265;
 
 // The footprint of what is lit here, which a cookie's level is chosen by: to the froxels beside it, at its own depth.
 fn pixel_steps(p: LitPoint) -> PixelSteps {
@@ -166,9 +165,7 @@ fn froxel_spot(offset: vec3f, ray: vec3f, slice: vec3f, direction: vec3f, cone: 
 // What of `source` the fog of the froxel lit at `place` turns to the camera. `ray`: from the camera to there; `slice`: of
 // `froxel_falloff`.
 fn turned(place: LitPoint, source: Light, ray: vec3f, slice: vec3f) -> vec3f {
-    // (an area light is in no volume: its shape is read here)
-    let is_taken = view.ambient.w != 0.0 && (source.marks & LIGHT_SAMPLED) != 0u && source.kind != LIGHT_AREA;
-    if (source.layers == 0u || is_taken) {
+    if (source.layers == 0u) {
         return vec3f(0.0);
     }
     let share = light_share(source.row);
@@ -206,8 +203,7 @@ fn turned(place: LitPoint, source: Light, ray: vec3f, slice: vec3f) -> vec3f {
     }
     var colour = source.colour * light_cookie(at, source, toward);
     if (source.kind == LIGHT_AREA) {
-        // what a surface facing it would be given: a lobe is that over pi
-        colour = area_lobes(at, area_form(at, source), colour).diffuse * PI;
+        colour *= area_in_air(source, p.position);
     } else if (source.kind != LIGHT_SUN && !is_beam) {
         // A froxel is not a point. Near a light the inverse square would be that of the one place it is lit at, and
         // flicker as that moves: it is the froxel's mean.
@@ -258,9 +254,11 @@ fn light_at(position: vec3f, pixel: vec2f, slice: vec3f) -> vec3f {
         sum += max(lighting.environment.harmonics[0].rgb, vec3f(0.0)) * (lighting.environment.turn.z * volumes.w);
     }
     sum *= view.ambient.x;
+    // the many lights' volume has the lights of its table, but no area light: its shape is read here
+    let taken = select(0u, LIGHT_SAMPLED, view.ambient.w != 0.0);
     let walk = lights_about(p);
     for (var at = 0u; at < walk.count; at++) {
-        sum += turned(p, light_about(p, walk, at, 0u), ray, slice);
+        sum += turned(p, light_about(p, walk, at, taken, LIGHT_AREA), ray, slice);
     }
     return sum;
 }
