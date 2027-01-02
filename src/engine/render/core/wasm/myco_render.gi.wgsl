@@ -2112,8 +2112,8 @@ fn giLightChange(now: f32, memory: f32, squares: vec3f, probes: f32, smoothed: b
   var errors: f32 = GI_CHANGE_ERRORS;
   if (smoothed) {
     single = single * sqrt(GI_CHANGE_SMOOTHING / (2.0 - GI_CHANGE_SMOOTHING));
-    least = 0.03;
-    whole = 0.12;
+    least = 0.05;
+    whole = 0.2;
     errors = GI_SUM_ERRORS;
   }
   var variance: f32 = (spread * probes + single * single) / probes;
@@ -2785,7 +2785,9 @@ fn screenProbeTrace(@builtin(workgroup_id) wid: vec3u, @builtin(local_invocation
     var kept = 0.0;
     if (!reference && rememberedRays > 0.0) {
       kept = giTexelMemory(rememberedRays, change, borrowed);
-      texelSums[lid] = vec2f(giLuminance(now), giLuminance(remembered)) * giRayImportance(cosine, 1.0, solidAngle);
+      if (!borrowed) {
+        texelSums[lid] = vec2f(giLuminance(now), giLuminance(remembered)) * giRayImportance(cosine, 1.0, solidAngle);
+      }
     }
     let light = mix(remembered, now, giTexelShare(kept, count));
     let held = min(round(kept + count), GI_TEXEL_MEMORY);

@@ -3067,3 +3067,6 @@ their own entries above.
 - **A light that slides is no change of the light, and a borrowed memory tells none (K141; 2027-01-02).** The smudge was at the edge of a wall, which the
   simulation left out; it has one now, and the panel its thickness. Keeping some frames of the history through a change was tried again and is not
   needed. Two tests of `stillGather.test.ts` judged one run each and now average six, at the same limits or stricter.
+- **K141's second fix shipped (2027-01-02)**, after the checks it can affect (the owner: "Just run affected checks"): the `gi` folder and the generated
+  kernels (174 Vitest tests), the GI tests of `render-core` and `render-shader` (50), one typecheck, `--check`, and the 21 GI kernels through Tint, no
+  messages.
