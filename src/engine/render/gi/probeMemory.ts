@@ -20,7 +20,10 @@
  *   noise; a gap of their mean past it is a change, and shortens the texels' memory and the pixels' histories at once.
  *   It is tested on this frame's rays (a light switched off) and on a mean over some eight frames, whose noise is a
  *   quarter (one lamp of several, a dimmer). What is found starts the light there again from that frame's rays, so a
- *   lucky ray taken for a change stays on the surface as a smudge (K141): a frame's rays are held to more. A probe with no neighbour on its surface is held to `GI_PROBE_NOISE`.
+ *   lucky ray taken for a change stays on the surface as a smudge (K141): a frame's rays are held to more. And the
+ *   memory lags a light that only moves (a panel sliding past) by some hundredths, which is no change to start again
+ *   for: along a wall's edge, where a cell's probe is on the wall some frames only, one frame alone is another picture
+ *   each time. A memory borrowed from the next cell tells no change: that probe saw the same light from elsewhere. A probe with no neighbour on its surface is held to `GI_PROBE_NOISE`.
  */
 import { fl, shaderSource, type ShaderSource } from "../shaderSource/shaderSource";
 
@@ -108,8 +111,8 @@ FN(KF, giLightChange, KF now, KF memory, KV3 squares, KF probes, KB smoothed) {
   VAR(KF, errors) = GI_CHANGE_ERRORS;
   if (smoothed) {
     single = single * sqrt(GI_CHANGE_SMOOTHING / (2.0 - GI_CHANGE_SMOOTHING));
-    least = 0.03;
-    whole = 0.12;
+    least = 0.05;
+    whole = 0.2;
     errors = GI_SUM_ERRORS;
   }
   // The probes' own spread, with one probe's worth of the expected noise beside it.

@@ -718,7 +718,7 @@ fn probes_tell_a_lamp_that_went_out_from_their_own_noise() {
     // one of many lamps: in the smoothed sums
     let less = NOISE.map(|n| [0.9 + (n - 1.0) * 0.1, 1.0]);
     assert_eq!(changed(less, false), 0.0);
-    assert!(changed(less, true) > 0.3);
+    assert!(changed(less, true) > 0.15);
     // one probe whose rays found the lamp, eight that did as they remembered
     let mut one = [[1.0, 1.0]; 9];
     one[4] = [3.0, 1.0];

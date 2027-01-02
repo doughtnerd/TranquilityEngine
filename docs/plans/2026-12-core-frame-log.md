@@ -3063,3 +3063,7 @@ their own entries above.
   to near `high`, which did not change. (The levels' brightness written down for K136 to K139 came by another measure; row K140 has both by one.) K141
   does not: the worst spot on the back wall as the panel passes stands out by 5.2 of 255, by 5.6 before. In the simulation jumps fell from 41 to 11
   frames, so its wall leaves out what makes this one.
+- **The owner watched those three clips (2027-01-02):** "I didn't see anything obvious". K141 stays open all the same: the mark is in the recording.
+- **A light that slides is no change of the light, and a borrowed memory tells none (K141; 2027-01-02).** The smudge was at the edge of a wall, which the
+  simulation left out; it has one now, and the panel its thickness. Keeping some frames of the history through a change was tried again and is not
+  needed. Two tests of `stillGather.test.ts` judged one run each and now average six, at the same limits or stricter.

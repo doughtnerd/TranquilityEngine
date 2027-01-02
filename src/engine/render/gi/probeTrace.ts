@@ -443,7 +443,9 @@ fn screenProbeTrace(@builtin(workgroup_id) wid: vec3u, @builtin(local_invocation
     var kept = 0.0;
     if (!reference && rememberedRays > 0.0) {
       kept = giTexelMemory(rememberedRays, change, borrowed);
-      texelSums[lid] = vec2f(giLuminance(now), giLuminance(remembered)) * giRayImportance(cosine, 1.0, solidAngle);
+      if (!borrowed) {
+        texelSums[lid] = vec2f(giLuminance(now), giLuminance(remembered)) * giRayImportance(cosine, 1.0, solidAngle);
+      }
     }
     let light = mix(remembered, now, giTexelShare(kept, count));
     let held = min(round(kept + count), GI_TEXEL_MEMORY);

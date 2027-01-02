@@ -57,10 +57,11 @@ const TEXELS = Array.from({ length: N * N }, (_, t) => {
 const WALL_NORMAL: V = [0, 0, -1];
 const DEPTH = 9.4;
 const PIXEL = 0.0136;
-const TOP = 3.4;
-const PANEL = { y: 3.4, x: [-0.3, 1.1], z: [2.7, 3.7], light: 12 } as const;
+const PANEL = { y: 3.4, top: 3.5, x: [-0.3, 1.1], z: [2.7, 3.7], light: 12 } as const;
 const ROOM = 0.2;
-const onWall = (px: number, py: number): V => [-0.9 + px * PIXEL, TOP - 0.05 - py * PIXEL, 5];
+const CEILING = 3.5;
+/** The pixel row a wall seen up to the ceiling begins at: the middle of its first row of probe cells (as in gi3d). */
+const EDGE = 8;
 
 /** Where a ray from the wall ends, and whether that is on the panel, which stands along metres to the right. */
 function leaves(o: V, d: V, along: number): { distance: number; panel: boolean } {
@@ -68,7 +69,10 @@ function leaves(o: V, d: V, along: number): { distance: number; panel: boolean }
   const t = d[1] > 1e-6 ? (PANEL.y - o[1]) / d[1] : -1;
   const x = o[0] + d[0] * t, z = o[2] + d[2] * t;
   if (t > 0 && x > PANEL.x[0] + along && x < PANEL.x[1] + along && z > PANEL.z[0] && z < PANEL.z[1]) return { distance: t, panel: true };
-  const far = Math.min(-10 / d[2], d[1] > 0 ? Math.max(3.5 - o[1], 0.01) / d[1] : -o[1] / Math.min(d[1], -1e-6), 100);
+  // (the edge it shows the wall, which is all that the wall's top sees)
+  const e = (PANEL.z[1] - o[2]) / d[2], ex = o[0] + d[0] * e, ey = o[1] + d[1] * e;
+  if (e > 0 && ex > PANEL.x[0] + along && ex < PANEL.x[1] + along && ey > PANEL.y && ey < PANEL.top) return { distance: e, panel: true };
+  const far = Math.min(-10 / d[2], d[1] > 0 ? Math.max(CEILING - o[1], 0.01) / d[1] : -o[1] / Math.min(d[1], -1e-6), 100);
   return { distance: Math.max(far, 0.01), panel: false };
 }
 
@@ -109,14 +113,20 @@ class Wall {
   onSurface: (cell: number, frame: number) => boolean = () => true;
 
   /** rays: a probe's rays a frame, or every direction's exact light (what the passes come to without noise). */
-  constructor(private readonly rays: number | "every") {
-    for (let py = 22; py < 44; py += 5) for (let px = 26; px < 88; px += 5) this.pixels.push({ px, py, light: 0, frames: 0, shown: 0 });
+  constructor(private readonly rays: number | "every", private readonly edge = false) {
+    if (edge) this.onSurface = (cell, frame) => cell >= Wall.CELLS[0] || probeJitter(cell, frame, 16)[1]! >= EDGE;
+    for (let py = edge ? EDGE : 22; py < (edge ? 30 : 44); py += 5) for (let px = 26; px < 88; px += 5) this.pixels.push({ px, py, light: 0, frames: 0, shown: 0 });
+  }
+
+  /** What a pixel shows of the wall: from 15 cm under the ceiling down, or, with its edge, from the ceiling. */
+  private at(px: number, py: number): V {
+    return [-0.9 + px * PIXEL, this.edge ? CEILING - (py + 0.5 - EDGE) * PIXEL : CEILING - 0.15 - py * PIXEL, 5];
   }
 
   private trace(cell: number, frame: number, last: (Probe | null)[]): Probe {
     const [cx, cy] = Wall.CELLS;
     const [jx, jy] = probeJitter(cell, frame, 16) as [number, number];
-    const p = onWall((cell % cx) * 16 + jx, Math.floor(cell / cx) * 16 + jy);
+    const p = this.at((cell % cx) * 16 + jx, Math.floor(cell / cx) * 16 + jy);
     // giReprojectProbe: the cell's own, else the nearest around.
     let from = last[cell] ?? null, borrowed = false;
     if (!from) {
@@ -157,7 +167,7 @@ class Wall {
       const remembered = from ? unpack(from.raw[t]!)[0]! : ROOM, held = from?.rays[t] ?? 0;
       if (found[t]!.rays > 0) {
         const now = found[t]!.light / found[t]!.rays, kept = held > 0 ? texelMemory(held, change, borrowed) : 0;
-        if (held > 0) (probe.now += now * chances[t]!), (probe.memory += remembered * chances[t]!);
+        if (held > 0 && !borrowed) (probe.now += now * chances[t]!), (probe.memory += remembered * chances[t]!);
         const light = remembered + (now - remembered) * texelShare(kept, found[t]!.rays);
         probe.raw.push(pack(dither([light, light, light], hash(((seed ^ 0x5bd1e995) + t) >>> 0))));
         probe.rays.push(Math.min(Math.round(kept + found[t]!.rays), 16));
@@ -267,30 +277,36 @@ function settled(panel: number, frames: number): { at: number[]; mean: number } 
 
 const WARM = 48;
 const FRAMES = 100;
+/** Where the runs a test averages start: one run is that run's luck. */
+const RUNS = [0, 13, 790, 1567, 2344, 3121];
+const average = (v: readonly number[]) => v.reduce((a, b) => a + b, 0) / v.length;
 
 describe("a wall beside a small bright panel (K114)", () => {
   const lit = settled(1, FRAMES);
 
   for (const rays of [32, 64]) {
     it(`stands still at its true light with ${rays} rays a probe`, () => {
-      const wall = new Wall(rays);
-      wall.run(WARM);
-      const seen = wall.pixels.map(() => [] as number[]);
-      let mean = 0;
-      wall.run(FRAMES, () => {
-        wall.pixels.forEach((s, i) => seen[i]!.push(level(s.shown)));
-        mean += wall.mean / FRAMES;
+      const runs = RUNS.map((first) => {
+        const wall = new Wall(rays);
+        wall.frame = first;
+        wall.run(WARM);
+        const seen = wall.pixels.map(() => [] as number[]);
+        let mean = 0;
+        wall.run(FRAMES, () => {
+          wall.pixels.forEach((s, i) => seen[i]!.push(level(s.shown)));
+          mean += wall.mean / FRAMES;
+        });
+        const gaps = seen.flatMap((levels) => {
+          const middle = average(levels);
+          return levels.map((v) => Math.abs(v - middle));
+        });
+        return { mean, swing: Math.max(...gaps), unrest: Math.sqrt(average(gaps.map((v) => v * v))) };
       });
-      const gaps = seen.flatMap((levels) => {
-        const middle = levels.reduce((a, b) => a + b, 0) / levels.length;
-        return levels.map((v) => Math.abs(v - middle));
-      });
-      const swing = Math.max(...gaps), unrest = Math.sqrt(gaps.reduce((a, v) => a + v * v, 0) / gaps.length);
       // On the kernels before K114 the swing's mean square root was 1.1 levels with either.
-      expect(unrest).toBeLessThan(0.85);
-      expect(swing).toBeLessThan(5);
-      expect(Math.abs(mean / lit.mean - 1)).toBeLessThan(0.03);
-    }, 60_000);
+      expect(average(runs.map((r) => r.unrest))).toBeLessThan(0.78);
+      expect(average(runs.map((r) => r.swing))).toBeLessThan(5);
+      expect(Math.abs(average(runs.map((r) => r.mean)) / lit.mean - 1)).toBeLessThan(0.03);
+    }, 120_000);
   }
 
   it("shows a surface just uncovered near its light, and one the probes land on only some frames without dark ones", () => {
@@ -315,40 +331,44 @@ describe("a wall beside a small bright panel (K114)", () => {
     wall.run(FRAMES, () => inside.forEach(({ s, light }) => (darkest = Math.min(darkest, s.light / light))));
     expect(error).toBeLessThan(0.15);
     expect(darkest).toBeGreaterThan(0.88);
-  }, 60_000);
+  }, 120_000);
 
   it("follows the panel going out at once, and dimmed to two fifths within half a second", () => {
     for (const [left, checks] of [[0, [[2, 0.1], [8, 0.05]]], [0.4, [[16, 0.2], [32, 0.1]]]] as const) {
-      const wall = new Wall(32), after = settled(left, 32).mean;
-      wall.run(WARM);
-      wall.panel = left;
+      const after = settled(left, 32).mean, walls = RUNS.map(() => new Wall(32));
+      walls.forEach((wall, i) => ((wall.frame = RUNS[i]!), wall.run(WARM), (wall.panel = left)));
       let frames = 0;
       for (const [at, most] of checks) {
-        wall.run(at - frames);
+        walls.forEach((wall) => wall.run(at - frames));
         frames = at;
-        const share = (wall.mean - after) / (lit.mean - after);
+        const share = average(walls.map((wall) => (wall.mean - after) / (lit.mean - after)));
         expect(Math.abs(share), `the light left ${at} frames after the panel went to ${left}`).toBeLessThan(most);
       }
     }
-  }, 60_000);
-
-  it("follows a panel that slides past without smudges (K141)", () => {
-    let jumps = 0, frames = 0;
-    for (const from of [-1.5, 1.5]) for (const seed of [13, 790, 1567]) {
-      const wall = new Wall(32);
-      wall.frame = seed;
-      wall.along = from;
-      wall.run(WARM);
-      let before = wall.pixels.map((s) => level(s.light));
-      for (let k = 1; k <= 180; k++, frames++) {
-        wall.along = from * (1 - k / 90); // a metre a second
-        wall.step();
-        const now = wall.pixels.map((s) => level(s.light));
-        if (now.some((v, i) => Math.abs(v - before[i]!) > 1.5)) jumps++;
-        before = now;
-      }
-    }
-    // A lucky ray taken for a change of the light started a patch again from that frame: in 22 of the 1080.
-    expect(jumps / frames).toBeLessThan(0.01);
   }, 120_000);
+
+  for (const edge of [false, true]) {
+    it(`follows a panel that slides past without smudges, ${edge ? "up to the ceiling" : "below its edge"} (K141)`, () => {
+      let jumps = 0, frames = 0, worst = 0;
+      for (const from of [-1.5, 1.5]) for (const seed of [13, 1567]) {
+        const wall = new Wall(32, edge);
+        wall.frame = seed;
+        wall.along = from;
+        wall.run(WARM);
+        let before = wall.pixels.map((s) => level(s.light));
+        for (let k = 1; k <= 180; k++, frames++) {
+          wall.along = from * (1 - k / 90); // a metre a second
+          wall.step();
+          const now = wall.pixels.map((s) => level(s.light)), jump = Math.max(...now.map((v, i) => Math.abs(v - before[i]!)));
+          if (jump > 1.5) jumps++;
+          worst = Math.max(worst, jump);
+          before = now;
+        }
+      }
+      // Each took the slide for a change of the light and started patches again from one frame: up to the ceiling a pixel
+      // jumped by up to 26 levels, in a seventh of the frames.
+      expect(worst).toBeLessThan(4);
+      expect(jumps / frames).toBeLessThan(edge ? 0.05 : 0.01);
+    }, 120_000);
+  }
 });

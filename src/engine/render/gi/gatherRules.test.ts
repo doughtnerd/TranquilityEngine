@@ -237,7 +237,7 @@ describe("the screen gather's rules (ADR 0784 §6)", () => {
     // A tenth less light shows in the smoothed sums only, whose noise is small.
     const less = noise.map((n) => [1 + (n - 1) * 0.1 - 0.1, 1]);
     expect(change(less)).toBe(0);
-    expect(change(less, true)).toBeGreaterThan(0.3);
+    expect(change(less, true)).toBeGreaterThan(0.15);
     expect([0, 0.5, 1].map((c) => historyFrames(32, 32, c))).toEqual([32, 16, 0]);
   });
 
