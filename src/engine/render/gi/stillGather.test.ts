@@ -32,7 +32,9 @@ const pack = f<(c: number[]) => number>("giPackRadiance");
 const unpack = f<(w: number) => number[]>("giUnpackRadiance");
 const knownShare = f<(rays: number) => number>("giKnownShare");
 const sumShare = f<(change: number) => number>("giSumShare");
+const shownLight = f<(shown: number, light: number, change: number, maxFrames: number) => number>("giShownLight");
 const lightChange = f<(now: number, memory: number, squares: number[], probes: number, smoothed: boolean) => number>("giLightChange");
+const lightDrift = f<(now: number, shown: number, squares: number[], probes: number, maxFrames: number) => number>("giLightDrift");
 const angleWeight = f<(cos: number) => number>("giFilterAngleWeight");
 const ownWeight = f<(facing: boolean) => number>("giFilterOwnWeight");
 const historyFrames = f<(frames: number, max: number, change: number) => number>("giHistoryFrames");
@@ -97,7 +99,9 @@ interface Probe {
   /** Packed radiance (one grey light), the rays its mean holds, the last hit's distance; the filtered light. */
   raw: number[]; rays: number[]; distance: number[]; filtered: number[];
   now: number; memory: number; smoothNow: number; smoothMemory: number;
-  change: number; known: number; light: number;
+  /** Its own light, and what the pixels' histories show of it (under 0: nothing yet). */
+  own: number; shown: number;
+  change: number; drift: number; known: number; light: number;
 }
 
 /** The wall's probes and some of its pixels, over frames. */
@@ -161,7 +165,7 @@ class Wall {
       found[t]!.rays++;
       found[t]!.distance = Math.min(found[t]!.distance, hit.distance);
     }
-    const probe: Probe = { p, raw: [], rays: [], distance: [], filtered: [], now: 0, memory: 0, smoothNow: 0, smoothMemory: 0, change: 0, known: 0, light: 0 };
+    const probe: Probe = { p, raw: [], rays: [], distance: [], filtered: [], now: 0, memory: 0, smoothNow: 0, smoothMemory: 0, own: 0, shown: -1, change: 0, drift: 0, known: 0, light: 0 };
     const change = from?.change ?? 0;
     for (let t = 0; t < 64; t++) {
       const remembered = from ? unpack(from.raw[t]!)[0]! : ROOM, held = from?.rays[t] ?? 0;
@@ -179,8 +183,10 @@ class Wall {
       }
     }
     const share = from ? sumShare(change) : 1;
-    probe.smoothNow = (from?.smoothNow ?? 0) * (1 - share) + probe.now * share;
-    probe.smoothMemory = (from?.smoothMemory ?? 0) * (1 - share) + probe.memory * share;
+    probe.smoothNow = (from?.smoothNow ?? 0) + (probe.now - (from?.smoothNow ?? 0)) * share;
+    probe.smoothMemory = (from?.smoothMemory ?? 0) + (probe.memory - (from?.smoothMemory ?? 0)) * share;
+    probe.own = TEXELS.reduce((a, texel, t) => a + unpack(probe.raw[t]!)[0]! * Math.max(dot(texel.d, WALL_NORMAL), 0) * texel.solidAngle, 0);
+    if (from && !borrowed) probe.shown = shownLight(from.shown, from.own, from.drift, GI_HISTORY_FRAMES);
     return probe;
   }
 
@@ -192,18 +198,19 @@ class Wall {
       const x = (cell % cx) + i, y = Math.floor(cell / cx) + j, other = x >= 0 && y >= 0 && x < cx && y < cy ? this.probes[x + y * cx] : null;
       if (other) around.push({ other, w: planeWeight([...probe.p], [...WALL_NORMAL], [...other.p], DEPTH) });
     }
-    const pooled = (now: (q: Probe) => number, memory: (q: Probe) => number, smoothed: boolean) => {
+    const pooled = (now: (q: Probe) => number, memory: (q: Probe) => number, rule: (now: number, memory: number, squares: number[], probes: number) => number) => {
       let a = 0, b = 0, w1 = 0, w2 = 0;
       const squares = [0, 0, 0];
       for (const { other, w } of around) {
         const x = now(other), y = memory(other);
-        if (x + y <= 0) continue;
+        if (y < 0 || x + y <= 0) continue;
         (a += x * w), (b += y * w), (w1 += w), (w2 += w * w);
         [(x - y) ** 2, (x - y) * y, y * y].forEach((v, k) => (squares[k]! += v * w));
       }
-      return w1 > 0 ? lightChange(a / w1, b / w1, squares.map((v) => v / w1), (w1 * w1) / w2, smoothed) : 0;
+      return w1 > 0 ? rule(a / w1, b / w1, squares.map((v) => v / w1), (w1 * w1) / w2) : 0;
     };
-    probe.change = Math.max(pooled((q) => q.now, (q) => q.memory, false), pooled((q) => q.smoothNow, (q) => q.smoothMemory, true));
+    probe.change = Math.max(pooled((q) => q.now, (q) => q.memory, (a, b, c, d) => lightChange(a, b, c, d, false)), pooled((q) => q.smoothNow, (q) => q.smoothMemory, (a, b, c, d) => lightChange(a, b, c, d, true)));
+    probe.drift = Math.max(probe.change, pooled((q) => q.own, (q) => q.shown, (a, b, c, d) => lightDrift(a, b, c, d, GI_HISTORY_FRAMES)));
     let told = 0, all = 0, light = 0;
     TEXELS.forEach((texel, t) => {
       const cosine = dot(texel.d, WALL_NORMAL), faces = facing(cosine);
@@ -244,7 +251,7 @@ class Wall {
     for (let k = 0; k < 4; k++) {
       const probe = this.probes[bx + (k & 1) + (by + (k >> 1)) * Wall.CELLS[0]];
       const w = (k & 1 ? gx - bx : 1 - gx + bx) * (k >> 1 ? gy - by : 1 - gy + by);
-      if (probe) (light += probe.light * w), (known += probe.known * w), (change += probe.change * w), (weight += w);
+      if (probe) (light += probe.light * w), (known += probe.known * w), (change += probe.drift * w), (weight += w);
     }
     if (weight <= 0) return { light: ROOM, known: GI_WORLD_PROBE_SAMPLE, change: 0 };
     return { light: light / weight, known: Math.max(known / weight, GI_WORLD_PROBE_SAMPLE), change: change / weight };
@@ -279,6 +286,7 @@ const WARM = 48;
 const FRAMES = 100;
 /** Where the runs a test averages start: one run is that run's luck. */
 const RUNS = [0, 13, 790, 1567, 2344, 3121];
+const median = (v: readonly number[]) => [...v].sort((a, b) => a - b)[v.length >> 1]!;
 const average = (v: readonly number[]) => v.reduce((a, b) => a + b, 0) / v.length;
 
 describe("a wall beside a small bright panel (K114)", () => {
@@ -347,6 +355,30 @@ describe("a wall beside a small bright panel (K114)", () => {
     }
   }, 120_000);
 
+  it("fades evenly where a lamp was some of the light, with no patch that is ahead of the rest (K143)", () => {
+    // gi3d's panel, already dimmed to 0.4, goes out: seen a metre beside it, where it gave a wall some of its light.
+    const at = (panel: number) => {
+      const wall = new Wall("every");
+      (wall.along = 1.1), (wall.panel = panel), (wall.frame = WARM - 8), wall.run(24);
+      return wall.pixels.map((s) => level(s.light));
+    };
+    const truth = at(0), before = at(0.4), walls = RUNS.slice(0, 3).map((first) => {
+      const wall = new Wall(64);
+      (wall.frame = first), (wall.along = 1.1), (wall.panel = 0.4), wall.run(WARM), (wall.panel = 0);
+      return wall;
+    });
+    expect(Math.max(...before.map((v, i) => v - truth[i]!))).toBeGreaterThan(12);
+    let frames = 0;
+    for (const [until, most, apart] of [[16, 7, 3.5], [32, 4, 2]] as const) {
+      walls.forEach((wall) => wall.run(until - frames));
+      frames = until;
+      const gaps = walls.map((wall) => wall.pixels.map((s, i) => level(s.light) - truth[i]!));
+      // Before, 10.5 levels of it were left after 16 frames, 7 apart between one place and another, and 6.5 after 32.
+      expect(average(gaps.flat()), `levels left after ${until} frames`).toBeLessThan(most);
+      expect(average(gaps.map((g) => Math.max(...g) - Math.min(...g))), `levels apart after ${until} frames`).toBeLessThan(apart);
+    }
+  }, 120_000);
+
   for (const edge of [false, true]) {
     it(`follows a panel that slides past without smudges, ${edge ? "up to the ceiling" : "below its edge"} (K141)`, () => {
       let jumps = 0, frames = 0, worst = 0;
@@ -355,20 +387,23 @@ describe("a wall beside a small bright panel (K114)", () => {
         wall.frame = seed;
         wall.along = from;
         wall.run(WARM);
+        // A smudge is a pixel that moves apart from those around it. (The light itself moves by up to six levels a frame.)
+        const around = wall.pixels.map((a) => wall.pixels.flatMap((b, i) => (Math.abs(b.px - a.px) <= 25 && Math.abs(b.py - a.py) <= 10 ? [i] : [])));
         let before = wall.pixels.map((s) => level(s.light));
         for (let k = 1; k <= 180; k++, frames++) {
           wall.along = from * (1 - k / 90); // a metre a second
           wall.step();
-          const now = wall.pixels.map((s) => level(s.light)), jump = Math.max(...now.map((v, i) => Math.abs(v - before[i]!)));
-          if (jump > 1.5) jumps++;
+          const now = wall.pixels.map((s) => level(s.light)), moved = now.map((v, i) => v - before[i]!);
+          const jump = Math.max(...moved.map((v, i) => Math.abs(v - median(around[i]!.map((other) => moved[other]!)))));
+          if (jump > 2) jumps++;
           worst = Math.max(worst, jump);
           before = now;
         }
       }
       // Each took the slide for a change of the light and started patches again from one frame: up to the ceiling a pixel
-      // jumped by up to 26 levels, in a seventh of the frames.
+      // jumped by up to 25 levels, and by more than two in a twentieth of the frames.
       expect(worst).toBeLessThan(4);
-      expect(jumps / frames).toBeLessThan(edge ? 0.05 : 0.01);
+      expect(jumps / frames).toBeLessThan(edge ? 0.02 : 0.005);
     }, 120_000);
   }
 });

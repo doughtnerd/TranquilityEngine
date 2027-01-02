@@ -23,7 +23,14 @@
  *   lucky ray taken for a change stays on the surface as a smudge (K141): a frame's rays are held to more. And the
  *   memory lags a light that only moves (a panel sliding past) by some hundredths, which is no change to start again
  *   for: along a wall's edge, where a cell's probe is on the wall some frames only, one frame alone is another picture
- *   each time. A memory borrowed from the next cell tells no change: that probe saw the same light from elsewhere. A probe with no neighbour on its surface is held to `GI_PROBE_NOISE`.
+ *   each time. A probe with no neighbour on its surface is held to `GI_PROBE_NOISE`.
+ * - **And where the picture lags the light** (`giLightDrift`, K143): a lamp that gave a wall a fifth of its light is no
+ *   change past that noise, and the texels forget it within a few frames, while the pixels' history of 32 showed it half
+ *   a second longer, beside a patch where it was most of the light and gone at once. So a probe keeps what such a history
+ *   shows of its own light (`giShownLight`), and the gap between the two, over the same nine, shortens the pixels'
+ *   histories (not the texels' memory): to the frames in which a mean's noise is as small as the gap, and never under
+ *   `GI_DRIFT_FRAMES`, since a light that only moves needs a mean as well. A memory borrowed from the next cell tells
+ *   neither: that probe saw the same light from elsewhere.
  */
 import { fl, shaderSource, type ShaderSource } from "../shaderSource/shaderSource";
 
@@ -40,9 +47,15 @@ const GI_CHANGE_SMOOTHING = 0.125;
 /** How far a single probe's sums lie apart by chance, as a share of its light: what a lone probe's noise is taken as. */
 const GI_PROBE_NOISE = 0.3;
 /** Standard errors of the probes' mean that are chance: in one frame's rays, which every probe asks anew each frame, and
- *  in the smoothed sums, which change slowly. */
+ *  in the smoothed sums and the light the probes hold, which change slowly. */
 const GI_CHANGE_ERRORS = 3;
-const GI_SUM_ERRORS = 2;
+const GI_SLOW_ERRORS = 2;
+/** How far a single probe's light lies by chance from what the pixels show, as a share of it. */
+const GI_DRIFT_NOISE = 0.05;
+/** How many times the probes' noise (squared) over the gap's square a history holds in frames. */
+const GI_DRIFT_MEAN = 20;
+/** The frames a history keeps at least where the picture lags the light. */
+const GI_DRIFT_FRAMES = 10;
 
 export const PROBE_MEMORY_RULES: ShaderSource = shaderSource(/* KSL */ `
 CONST(KF, GI_TEXEL_MEMORY) = ${fl(GI_TEXEL_MEMORY)};
@@ -52,7 +65,10 @@ CONST(KF, GI_GUIDE_AROUND) = ${fl(GI_GUIDE_AROUND)};
 CONST(KF, GI_CHANGE_SMOOTHING) = ${fl(GI_CHANGE_SMOOTHING)};
 CONST(KF, GI_PROBE_NOISE) = ${fl(GI_PROBE_NOISE)};
 CONST(KF, GI_CHANGE_ERRORS) = ${fl(GI_CHANGE_ERRORS)};
-CONST(KF, GI_SUM_ERRORS) = ${fl(GI_SUM_ERRORS)};
+CONST(KF, GI_SLOW_ERRORS) = ${fl(GI_SLOW_ERRORS)};
+CONST(KF, GI_DRIFT_NOISE) = ${fl(GI_DRIFT_NOISE)};
+CONST(KF, GI_DRIFT_MEAN) = ${fl(GI_DRIFT_MEAN)};
+CONST(KF, GI_DRIFT_FRAMES) = ${fl(GI_DRIFT_FRAMES)};
 
 // The light a texel is guided by: its own, or a share of its brightest neighbour's.
 FN(KF, giGuideLuminance, KF own, KF brightestAround) {
@@ -92,6 +108,22 @@ FN(KF, giSumShare, KF change) {
   return 1.0 - (1.0 - GI_CHANGE_SMOOTHING) * (1.0 - change);
 }
 
+// The light a history of maxFrames shows of a probe's, from what it showed the frame before (shown; under 0: nothing
+// yet), that frame's own light, and how far the light was found to have changed in it.
+FN(KF, giShownLight, KF shown, KF light, KF change, KF maxFrames) {
+  if (shown < 0.0) {
+    return light;
+  }
+  return shown + (light - shown) / max(maxFrames * (1.0 - change), 1.0);
+}
+
+// The probes' disagreement (a variance): how far each one's gap lies from the share of its own light that the mean gap is
+// (a lamp near some of them, going out, takes more light from those). From the means giLightChange takes.
+FN(KF, giProbeSpread, KF gap, KF memory, KV3 squares) {
+  VAR(KF, part) = gap / max(memory, 1e-6);
+  return max(squares.x - 2.0 * part * squares.y + part * part * squares.z, 0.0);
+}
+
 // How far the light changed, 0 (within chance) to 1, from the probes around: the means over them (by weight) of the
 // light rays found now, of what the same texels remembered, and of the gap's square, the gap times the memory and the
 // memory's square; how many probes that is worth (the squared sum of the weights over the sum of their squares); and
@@ -101,10 +133,6 @@ FN(KF, giLightChange, KF now, KF memory, KV3 squares, KF probes, KB smoothed) {
     return 0.0;
   }
   VAR(KF, gap) = now - memory;
-  // The probes' disagreement: how far each one's gap lies from the share of its own light that the mean gap is (a lamp
-  // near some of them, going out, takes more light from those).
-  VAR(KF, part) = gap / max(memory, 1e-6);
-  VAR(KF, spread) = max(squares.x - 2.0 * part * squares.y + part * part * squares.z, 0.0);
   VAR(KF, single) = GI_PROBE_NOISE * memory;
   VAR(KF, least) = 0.1;
   VAR(KF, whole) = 0.4;
@@ -113,10 +141,10 @@ FN(KF, giLightChange, KF now, KF memory, KV3 squares, KF probes, KB smoothed) {
     single = single * sqrt(GI_CHANGE_SMOOTHING / (2.0 - GI_CHANGE_SMOOTHING));
     least = 0.05;
     whole = 0.2;
-    errors = GI_SUM_ERRORS;
+    errors = GI_SLOW_ERRORS;
   }
   // The probes' own spread, with one probe's worth of the expected noise beside it.
-  VAR(KF, variance) = (spread * probes + single * single) / probes;
+  VAR(KF, variance) = (giProbeSpread(gap, memory, squares) * probes + single * single) / probes;
   VAR(KF, chance) = errors * sqrt(variance / probes);
   // (luck is a ray that found a lamp: light does not fall by half of itself by it)
   if (gap < 0.0) {
@@ -128,5 +156,20 @@ FN(KF, giLightChange, KF now, KF memory, KV3 squares, KF probes, KB smoothed) {
   }
   VAR(KF, ratio) = abs(log2((memory + beyond + 1e-5) / (memory + 1e-5))) * 0.6931471805599453;
   return clamp((ratio - least) / (whole - least), 0.0, 1.0);
+}
+
+// How much of a history of maxFrames to let go of where the picture lags the light, 0 to 1: from the same means, of the
+// probes' light now and of what the pixels show of it.
+FN(KF, giLightDrift, KF now, KF shown, KV3 squares, KF probes, KF maxFrames) {
+  VAR(KF, gap) = now - shown;
+  VAR(KF, single) = GI_DRIFT_NOISE * shown;
+  VAR(KF, spread) = giProbeSpread(gap, shown, squares);
+  VAR(KF, variance) = (spread * probes + single * single) / probes;
+  VAR(KF, beyond) = abs(gap) - GI_SLOW_ERRORS * sqrt(variance / probes);
+  if (beyond <= 1e-6) {
+    return 0.0;
+  }
+  VAR(KF, frames) = 1.0 + GI_DRIFT_MEAN * (spread + single * single) / (beyond * beyond);
+  return clamp(1.0 - max(frames, GI_DRIFT_FRAMES) / max(maxFrames, 1.0), 0.0, 1.0);
 }
 `);

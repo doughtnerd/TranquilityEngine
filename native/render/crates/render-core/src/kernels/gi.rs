@@ -247,7 +247,7 @@ pub const SCREEN_PROBE_PLACE: Kernel = Kernel {
     workgroup: [8, 8, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 65584], [66779, 137093]],
+    parts: &[[0, 65584], [66779, 138818]],
     module: 3,
     bindings: &[
         Binding::new(200, Source::GraphOfView("gi.view"), Bind::Uniform),
@@ -265,7 +265,7 @@ pub const SCREEN_PROBE_TRACE: Kernel = Kernel {
     workgroup: [64, 1, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 65584], [66779, 137093]],
+    parts: &[[0, 65584], [66779, 138818]],
     module: 3,
     bindings: &[
         Binding::new(0, Source::Graph("gi.params"), Bind::Uniform),
@@ -299,7 +299,7 @@ pub const SCREEN_PROBE_FILTER: Kernel = Kernel {
     workgroup: [64, 1, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 65584], [66779, 137093]],
+    parts: &[[0, 65584], [66779, 138818]],
     module: 3,
     bindings: &[
         Binding::new(13, Source::Graph("gi.solid_angles"), Bind::StorageRead),
@@ -316,7 +316,7 @@ pub const GATHER_INTEGRATE: Kernel = Kernel {
     workgroup: [8, 8, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 65584], [66779, 137093]],
+    parts: &[[0, 65584], [66779, 138818]],
     module: 3,
     bindings: &[
         Binding::new(0, Source::Graph("gi.params"), Bind::Uniform),
@@ -341,7 +341,7 @@ pub const REFLECTION_TRACE: Kernel = Kernel {
     workgroup: [8, 8, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 65584], [66779, 137093]],
+    parts: &[[0, 65584], [66779, 138818]],
     module: 3,
     bindings: &[
         Binding::new(0, Source::Graph("gi.params"), Bind::Uniform),
@@ -377,7 +377,7 @@ pub const REFLECTION_RESOLVE: Kernel = Kernel {
     workgroup: [8, 8, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 65584], [66779, 137093]],
+    parts: &[[0, 65584], [66779, 138818]],
     module: 3,
     bindings: &[
         Binding::new(200, Source::GraphOfView("gi.view"), Bind::Uniform),
@@ -398,7 +398,7 @@ pub const GATHER_HISTORY: Kernel = Kernel {
     workgroup: [8, 8, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 65584], [66779, 137093]],
+    parts: &[[0, 65584], [66779, 138818]],
     module: 3,
     bindings: &[
         Binding::new(8, Source::Graph("gi.counters"), Bind::StorageReadWrite),
@@ -425,7 +425,7 @@ pub const DIFFUSE_BILATERAL: Kernel = Kernel {
     workgroup: [8, 8, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 65584], [66779, 137093]],
+    parts: &[[0, 65584], [66779, 138818]],
     module: 3,
     bindings: &[
         Binding::new(200, Source::GraphOfView("gi.view"), Bind::Uniform),
@@ -444,7 +444,7 @@ pub const REFLECTION_BILATERAL: Kernel = Kernel {
     workgroup: [8, 8, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 65584], [66779, 137093]],
+    parts: &[[0, 65584], [66779, 138818]],
     module: 3,
     bindings: &[
         Binding::new(200, Source::GraphOfView("gi.view"), Bind::Uniform),
@@ -463,7 +463,7 @@ pub const SCREEN_PROBE_ADAPTIVE: Kernel = Kernel {
     workgroup: [8, 8, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 65584], [66779, 137093]],
+    parts: &[[0, 65584], [66779, 138818]],
     module: 3,
     bindings: &[
         Binding::new(200, Source::GraphOfView("gi.view"), Bind::Uniform),
@@ -530,7 +530,7 @@ pub const TIERS: &[Tier] = &[
             Buffer { name: "gi.solid_angles", of_view: false, lifetime: Lifetime::Persistent, base: 256, each: 0, tile: 0, start: START_SOLID_ANGLES, data: &[] },
             Buffer { name: "gi.view", of_view: true, lifetime: Lifetime::Persistent, base: 448, each: 0, tile: 0, start: &[], data: &[] },
             Buffer { name: "gi.records", of_view: true, lifetime: Lifetime::Persistent, base: 0, each: 32, tile: 16, start: &[], data: &[] },
-            Buffer { name: "gi.maps", of_view: true, lifetime: Lifetime::Persistent, base: 0, each: 1760, tile: 16, start: &[], data: &[] },
+            Buffer { name: "gi.maps", of_view: true, lifetime: Lifetime::Persistent, base: 0, each: 1776, tile: 16, start: &[], data: &[] },
             Buffer { name: "gi.adaptive", of_view: true, lifetime: Lifetime::Persistent, base: 4, each: 16, tile: 16, start: &[], data: &[] },
             Buffer { name: "gi.color_history_levels", of_view: true, lifetime: Lifetime::Persistent, base: 1536, each: 0, tile: 0, start: &[], data: &[] },
         ],
@@ -568,7 +568,7 @@ pub const TIERS: &[Tier] = &[
             Buffer { name: "gi.solid_angles", of_view: false, lifetime: Lifetime::Persistent, base: 256, each: 0, tile: 0, start: START_SOLID_ANGLES, data: &[] },
             Buffer { name: "gi.view", of_view: true, lifetime: Lifetime::Persistent, base: 448, each: 0, tile: 0, start: &[], data: &[] },
             Buffer { name: "gi.records", of_view: true, lifetime: Lifetime::Persistent, base: 0, each: 48, tile: 16, start: &[], data: &[] },
-            Buffer { name: "gi.maps", of_view: true, lifetime: Lifetime::Persistent, base: 0, each: 2640, tile: 16, start: &[], data: &[] },
+            Buffer { name: "gi.maps", of_view: true, lifetime: Lifetime::Persistent, base: 0, each: 2664, tile: 16, start: &[], data: &[] },
             Buffer { name: "gi.adaptive", of_view: true, lifetime: Lifetime::Persistent, base: 4, each: 16, tile: 16, start: &[], data: &[] },
             Buffer { name: "gi.color_history_levels", of_view: true, lifetime: Lifetime::Persistent, base: 1536, each: 0, tile: 0, start: &[], data: &[] },
         ],
@@ -771,7 +771,7 @@ pub mod layout {
     }
     pub const GI_VIEW_GROUP: u32 = 2;
     pub mod probe_state {
-        pub const WORDS: u32 = 10;
+        pub const WORDS: u32 = 12;
         pub const POSITION: u32 = 0;
         pub const DEPTH: u32 = 3;
         pub const NOW: u32 = 4;
@@ -780,6 +780,8 @@ pub mod layout {
         pub const SMOOTH_MEMORY: u32 = 7;
         pub const CHANGE: u32 = 8;
         pub const KNOWN: u32 = 9;
+        pub const LIGHT: u32 = 10;
+        pub const SHOWN: u32 = 11;
     }
     pub const RAW_WORDS: u32 = 128;
     pub const SCREEN_PROBE_IRRADIANCE_SIZE: u32 = 8;

@@ -64,7 +64,7 @@ fn giProbeLobeRadiance(probe: u32, dir: vec3f) -> vec3f {
 // How much of a probe's light its rays have told, and how far the light changed around it.
 fn giScreenProbeState(half: u32, probe: u32) -> vec2f {
   let at = giPositionAt(half, probe);
-  return vec2f(bitcast<f32>(probeMaps[at + GI_STATE_KNOWN]), bitcast<f32>(probeMaps[at + GI_STATE_CHANGE]));
+  return vec2f(bitcast<f32>(probeMaps[at + GI_STATE_KNOWN]), unpack2x16unorm(probeMaps[at + GI_STATE_CHANGE]).y);
 }
 
 struct GiPixel {

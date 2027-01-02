@@ -42,12 +42,13 @@ export const SCREEN_PROBE_IRRADIANCE_WORDS = (SCREEN_PROBE_IRRADIANCE_SIZE + 2) 
 export const RAW_WORDS = SCREEN_PROBE_TEXELS * 2;
 
 /**
- * A probe's own words, a half (`probeMemory.ts`), all f32: its world position (3) and view depth; the light this frame's
- * rays found over the texels that remembered some, and what those remembered; the same two smoothed over frames (the
- * trace writes these); how far the light changed around it (0–1) and how much of its light rays have told (0–1) (the
- * filter writes these: words apart, as its neighbours read the others at the same time).
+ * A probe's own words, a half (`probeMemory.ts`), f32 but the change: its world position (3) and view depth; the light this frame's
+ * rays found over the texels that remembered some, and what those remembered; the same two smoothed over frames; its
+ * light, and what the pixels' histories show of it, under 0 for nothing yet (the trace writes these); how far the light
+ * changed around it (`pack2x16unorm`: for the texels' memory, for the pixels' histories) and how much of its light rays
+ * have told (0–1) (the filter writes these: words apart, as its neighbours read the others at the same time).
  */
-export const PROBE_STATE = { WORDS: 10, POSITION: 0, DEPTH: 3, NOW: 4, MEMORY: 5, SMOOTH_NOW: 6, SMOOTH_MEMORY: 7, CHANGE: 8, KNOWN: 9 } as const;
+export const PROBE_STATE = { WORDS: 12, POSITION: 0, DEPTH: 3, NOW: 4, MEMORY: 5, SMOOTH_NOW: 6, SMOOTH_MEMORY: 7, CHANGE: 8, KNOWN: 9, LIGHT: 10, SHOWN: 11 } as const;
 
 /** Pixels of an adaptive probe's cell (half the grid's). */
 export const ADAPTIVE_PIXELS = SCREEN_PROBE_PIXELS / 2;
@@ -236,6 +237,8 @@ const GI_STATE_NOW: u32 = ${PROBE_STATE.NOW}u;
 const GI_STATE_MEMORY: u32 = ${PROBE_STATE.MEMORY}u;
 const GI_STATE_SMOOTH_NOW: u32 = ${PROBE_STATE.SMOOTH_NOW}u;
 const GI_STATE_SMOOTH_MEMORY: u32 = ${PROBE_STATE.SMOOTH_MEMORY}u;
+const GI_STATE_LIGHT: u32 = ${PROBE_STATE.LIGHT}u;
+const GI_STATE_SHOWN: u32 = ${PROBE_STATE.SHOWN}u;
 const GI_STATE_CHANGE: u32 = ${PROBE_STATE.CHANGE}u;
 const GI_STATE_KNOWN: u32 = ${PROBE_STATE.KNOWN}u;
 const GI_VIEW_RESET: u32 = ${GI_VIEW_FLAGS.RESET}u;

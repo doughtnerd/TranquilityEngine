@@ -44,6 +44,8 @@ const dither = f<(c: number[], u: number) => number[]>("giDitherRadiance");
 const packRadiance = f<(c: number[]) => number>("giPackRadiance");
 const unpackRadiance = f<(word: number) => number[]>("giUnpackRadiance");
 const lightChange = f<(now: number, memory: number, squares: number[], probes: number, smoothed: boolean) => number>("giLightChange");
+const lightDrift = f<(now: number, shown: number, squares: number[], probes: number, maxFrames: number) => number>("giLightDrift");
+const shownLight = f<(shown: number, light: number, change: number, maxFrames: number) => number>("giShownLight");
 const adaptiveShare = f<(offset: number[], cell: number) => number>("giAdaptiveShare");
 
 describe("the screen gather's rules (ADR 0784 §6)", () => {
@@ -222,10 +224,11 @@ describe("the screen gather's rules (ADR 0784 §6)", () => {
 
   it("finds a change of the light past the probes' own disagreement, and then drops the history (K114)", () => {
     /** What nine probes' sums, each [found now, remembered], say. */
-    const change = (probes: number[][], smoothed = false) => {
+    const say = <T>(probes: number[][], rule: (now: number, memory: number, squares: number[], probes: number) => T): T => {
       const mean = (of: (now: number, memory: number) => number) => probes.reduce((a, p) => a + of(p[0]!, p[1]!), 0) / probes.length;
-      return lightChange(mean((n) => n), mean((_, m) => m), [mean((n, m) => (n - m) ** 2), mean((n, m) => (n - m) * m), mean((_, m) => m * m)], probes.length, smoothed);
+      return rule(mean((n) => n), mean((_, m) => m), [mean((n, m) => (n - m) ** 2), mean((n, m) => (n - m) * m), mean((_, m) => m * m)], probes.length);
     };
+    const change = (probes: number[][], smoothed = false) => say(probes, (a, b, c, d) => lightChange(a, b, c, d, smoothed)), drift = (probes: number[][]) => say(probes, (a, b, c, d) => lightDrift(a, b, c, d, 32));
     const noise = [0.7, 1.3, 1, 1.2, 0.8, 1.25, 0.75, 1.1, 0.9];
     expect(change(noise.map((n) => [n, 1]))).toBe(0); // no more than they disagree by
     expect(change(noise.map((n) => [n * 0.2, 1]))).toBe(1); // the lamp went out
@@ -235,9 +238,19 @@ describe("the screen gather's rules (ADR 0784 §6)", () => {
     expect(change([[0.2, 1]])).toBeGreaterThan(0.5); // alone: past a lone probe's noise
     expect(change([[0.75, 1]])).toBe(0);
     // A tenth less light shows in the smoothed sums only, whose noise is small.
-    const less = noise.map((n) => [1 + (n - 1) * 0.1 - 0.1, 1]);
-    expect(change(less)).toBe(0);
-    expect(change(less, true)).toBeGreaterThan(0.15);
+    const tenth = noise.map((n) => [1 + (n - 1) * 0.1 - 0.1, 1]);
+    expect(change(tenth)).toBe(0);
+    expect(change(tenth, true)).toBeGreaterThan(0.15);
+    // A fifth less light is no change past a frame's noise, but one between the light the probes hold, whose noise is
+    // small, and what the pixels show of it: the history is let go of but for ten frames (K143).
+    const held = noise.map((n) => 1 + (n - 1) * 0.1), less = held.map((n) => [n - 0.2, 1]);
+    expect(drift(less)).toBeCloseTo(1 - 10 / 32, 5);
+    expect(drift(held.map((n) => [n, 1]))).toBe(0);
+    expect(drift(held.map((n) => [n * 0.05, 1]))).toBeCloseTo(1 - 10 / 32, 5); // never fewer
+    expect(drift(noise.map((n) => [n - 0.2, 1]))).toBe(0); // where the probes disagree as widely, a mean is needed
+    expect(lightDrift(0, 0, [0, 0, 0], 1, 32)).toBe(0);
+    // What a history of 32 frames shows of a light that went from 1 to 0, and of one found to have changed.
+    expect([shownLight(-1, 1, 0, 32), shownLight(1, 0, 0, 32), shownLight(1, 0, 0.5, 32), shownLight(1, 0, 1, 32)]).toEqual([1, 31 / 32, 15 / 16, 0]);
     expect([0, 0.5, 1].map((c) => historyFrames(32, 32, c))).toEqual([32, 16, 0]);
   });
 

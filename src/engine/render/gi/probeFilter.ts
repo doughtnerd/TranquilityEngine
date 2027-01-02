@@ -9,7 +9,7 @@
  * (`SCREEN_PROBE_IRRADIANCE_SIZE`² texels and a border, Lumen's default `IrradianceFormat`), each texel the irradiance
  * over π for its direction (the quantity the world probes' SH and Babylon's environment irradiance hold), which the
  * gather reads bilinearly at each pixel's normal. It also answers, for the probe, how far the light changed around it (the
- * trace's sums over it and its eight neighbours, `giLightChange`) and how much of its light its rays have told
+ * trace's sums over it and its eight neighbours, `giLightChange` and `giLightDrift`) and how much of its light its rays have told
  * (`probeMemory.ts`): the gather and next frame's trace read both. Renderer-neutral, no Babylon. Internal: not public API.
  *
  * KSL rule (`PROBE_FILTER_RULES`): the angle weight.
@@ -56,10 +56,10 @@ fn giProbeStateAt(half: u32, probe: u32, word: u32) -> f32 {
   return bitcast<f32>(probeMaps[giPositionAt(half, probe) + word]);
 }
 
-// How far the light changed around a probe at p (normal n, view depth depth, in grid cell cell): giLightChange over its
-// own sums and those of the grid probes around it on its plane, this frame's or the smoothed.
-fn giChangeAround(half: u32, probe: u32, cell: vec2i, p: vec3f, n: vec3f, depth: f32, smoothed: bool) -> f32 {
-  let word = select(GI_STATE_NOW, GI_STATE_SMOOTH_NOW, smoothed);
+// How far the light changed around a probe at p (normal n, view depth depth, in grid cell cell): over its own
+// sums and those of the grid probes around it on its plane, the two from word on: giLightChange of what this
+// frame's rays found, or of the smoothed, or giLightDrift of the light the pixels show.
+fn giChangeAround(half: u32, probe: u32, cell: vec2i, p: vec3f, n: vec3f, depth: f32, word: u32) -> f32 {
   var sums = vec2f(0.0);
   var squares = vec3f(0.0);
   var weights = vec2f(0.0);
@@ -80,7 +80,8 @@ fn giChangeAround(half: u32, probe: u32, cell: vec2i, p: vec3f, n: vec3f, depth:
     }
     let now = giProbeStateAt(half, other, word);
     let memory = giProbeStateAt(half, other, word + 1u);
-    if (w <= 0.0 || now + memory <= 0.0) {
+    // (under 0: nothing shown of it yet)
+    if (w <= 0.0 || memory < 0.0 || now + memory <= 0.0) {
       continue;
     }
     let gap = now - memory;
@@ -92,7 +93,11 @@ fn giChangeAround(half: u32, probe: u32, cell: vec2i, p: vec3f, n: vec3f, depth:
     return 0.0;
   }
   let mean = sums / weights.x;
-  return giLightChange(mean.x, mean.y, squares / weights.x, weights.x * weights.x / weights.y, smoothed);
+  let count = weights.x * weights.x / weights.y;
+  if (word == GI_STATE_LIGHT) {
+    return giLightDrift(mean.x, mean.y, squares / weights.x, count, view.historyFrames);
+  }
+  return giLightChange(mean.x, mean.y, squares / weights.x, count, word == GI_STATE_SMOOTH_NOW);
 }
 
 @compute @workgroup_size(${GI_RAY_TEXELS})
@@ -122,8 +127,9 @@ fn screenProbeFilter(@builtin(workgroup_id) wid: vec3u, @builtin(local_invocatio
   filterKnown[lid] = vec2f(giKnownShare(rays), 1.0) * known;
   if (lid == 0u) {
     let own = vec2i(giRecordPixel(half, probe) / GI_SCREEN_PROBE_PIXELS);
-    let change = max(giChangeAround(half, probe, own, p, n, depth, false), giChangeAround(half, probe, own, p, n, depth, true));
-    probeMaps[at + GI_STATE_CHANGE] = bitcast<u32>(change);
+    let change = max(giChangeAround(half, probe, own, p, n, depth, GI_STATE_NOW), giChangeAround(half, probe, own, p, n, depth, GI_STATE_SMOOTH_NOW));
+    let drift = giChangeAround(half, probe, own, p, n, depth, GI_STATE_LIGHT);
+    probeMaps[at + GI_STATE_CHANGE] = pack2x16unorm(vec2f(change, max(change, drift)));
   }
   var weight = giFilterOwnWeight(giRayFacing(cosine));
   var sum = giRawRadiance(half, probe, lid) * weight;

@@ -286,7 +286,11 @@ const ADAPTIVE: u32 = 8;
 const PROBES: u32 = CELLS * CELLS + ADAPTIVE;
 const NONE: u32 = 0xffff_ffff;
 /// A probe's position and state (`viewLayout.ts`' `PROBE_STATE`).
-const STATE_WORDS: u32 = 10;
+const STATE_WORDS: u32 = 12;
+/// The first of each pair of its words a change is found in: this frame's light, the smoothed, and the picture's lag.
+const NOW: u32 = 4;
+const SMOOTHED: u32 = 6;
+const DRIFT: u32 = 10;
 
 /// A screen probe: its pixel, its depth and the irradiance its map holds in every direction.
 struct Probe {
@@ -349,7 +353,7 @@ fn gathered(pixel: [u32; 2], depth: f32, grid: (f32, f32), adaptive: &[Probe]) -
         maps[(irradiance + slot * 100) as usize..][..100].fill(light);
         for half in 0..2 {
             let state = (irradiance + PROBES * 100 + (half * PROBES + slot) * STATE_WORDS) as usize;
-            maps[state + 8] = 0.25f32.to_bits();
+            maps[state + 8] = 0x4000_2000; // pack2x16unorm(0.125, 0.25)
             maps[state + 9] = 0.5f32.to_bits();
         }
     };
@@ -679,8 +683,8 @@ fn a_reflection_keeps_a_rare_bright_ray_at_a_frames_share_and_lets_go_of_a_lamp(
 // A change of the light
 
 /// What `giChangeAround` says of the middle one of 3 × 3 probes on a wall, of each the light its rays found now and what
-/// the same texels remembered.
-fn changed(probes: [[f32; 2]; 9], smoothed: bool) -> f32 {
+/// the same texels remembered; or, for the drift, its light and what the pixels show of it.
+fn changed(probes: [[f32; 2]; 9], pair: u32) -> f32 {
     let mut module = module("SCREEN_PROBE_FILTER");
     view(&mut module, 0);
     let states = (2 * PROBES * 128 + PROBES * 164) as usize;
@@ -691,7 +695,7 @@ fn changed(probes: [[f32; 2]; 9], smoothed: bool) -> f32 {
             maps[states + (cell * STATE_WORDS) as usize + a] = v.to_bits();
         }
         if x < 3 && y < 3 {
-            let at = states + (cell * STATE_WORDS) as usize + if smoothed { 6 } else { 4 };
+            let at = states + (cell * STATE_WORDS + pair) as usize;
             maps[at] = probes[(x + y * 3) as usize][0].to_bits();
             maps[at + 1] = probes[(x + y * 3) as usize][1].to_bits();
         }
@@ -702,7 +706,7 @@ fn changed(probes: [[f32; 2]; 9], smoothed: bool) -> f32 {
         .into_iter()
         .chain(bits(&position([24, 24], WALL_AT)))
         .chain(bits(&INTO_THE_ROOM))
-        .chain([WALL_AT.to_bits(), u32::from(smoothed)])
+        .chain([WALL_AT.to_bits(), pair])
         .collect();
     floats(&mut module, "giChangeAround", &words)[0]
 }
@@ -710,19 +714,28 @@ fn changed(probes: [[f32; 2]; 9], smoothed: bool) -> f32 {
 #[test]
 fn probes_tell_a_lamp_that_went_out_from_their_own_noise() {
     const NOISE: [f32; 9] = [0.7, 1.3, 1.0, 1.2, 0.8, 1.25, 0.75, 1.1, 0.9];
-    assert_eq!(changed(NOISE.map(|n| [n, 1.0]), false), 0.0);
-    assert_eq!(changed(NOISE.map(|n| [n * 0.2, 1.0]), false), 1.0);
+    assert_eq!(changed(NOISE.map(|n| [n, 1.0]), NOW), 0.0);
+    assert_eq!(changed(NOISE.map(|n| [n * 0.2, 1.0]), NOW), 1.0);
     // probes the lamp stood beside and others far from it lose the same share of very different light
     let lost = [5.0, 4.0, 3.0, 0.6, 0.5, 0.4, 0.4, 0.3, 0.3].map(|m| [m * 0.5, m]);
-    assert_eq!(changed(lost, false), 1.0);
+    assert_eq!(changed(lost, NOW), 1.0);
     // one of many lamps: in the smoothed sums
     let less = NOISE.map(|n| [0.9 + (n - 1.0) * 0.1, 1.0]);
-    assert_eq!(changed(less, false), 0.0);
-    assert!(changed(less, true) > 0.15);
+    assert_eq!(changed(less, NOW), 0.0);
+    assert!(changed(less, SMOOTHED) > 0.15);
+    // and in the light the probes hold, against what the pixels show of it
+    let less = NOISE.map(|n| [0.8 + (n - 1.0) * 0.1, 1.0]);
+    assert!(changed(less, DRIFT) > 0.6);
+    assert_eq!(changed(NOISE.map(|n| [1.0 + (n - 1.0) * 0.1, 1.0]), DRIFT), 0.0);
+    // nothing shown yet of any probe but one
+    let mut new = less.map(|[light, _]| [light, -1.0]);
+    assert_eq!(changed(new, DRIFT), 0.0);
+    new[4][1] = 1.0;
+    assert!(changed(new, DRIFT) > 0.0);
     // one probe whose rays found the lamp, eight that did as they remembered
     let mut one = [[1.0, 1.0]; 9];
     one[4] = [3.0, 1.0];
-    assert_eq!(changed(one, false), 0.0);
+    assert_eq!(changed(one, NOW), 0.0);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

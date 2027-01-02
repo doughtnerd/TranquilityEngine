@@ -251,7 +251,7 @@ var<workgroup> traceHistory: u32;
 var<workgroup> traceBorrowed: u32;
 var<workgroup> traceSkip: u32;
 var<workgroup> guideGlow: array<f32, ${GI_RAY_TEXELS}>;
-var<workgroup> texelSums: array<vec2f, ${GI_RAY_TEXELS}>;
+var<workgroup> texelSums: array<vec3f, ${GI_RAY_TEXELS}>;
 var<workgroup> rayRadiance: array<vec4f, ${GI_RAY_TEXELS}>;
 var<workgroup> raySource: array<u32, ${GI_RAY_TEXELS}>;
 var<workgroup> sourceCounts: array<atomic<u32>, 5>;
@@ -376,13 +376,13 @@ fn screenProbeTrace(@builtin(workgroup_id) wid: vec3u, @builtin(local_invocation
   var remembered = vec3f(0.0);
   var rememberedRays = 0.0;
   var rememberedHit = 0u;
-  var change = 0.0;
+  var change = vec2f(0.0);
   if (history != GI_NONE) {
     let at = giRawAt(giLastHalf(), history) + lid * 2u;
     remembered = giUnpackRadiance(probeMaps[at]);
     rememberedHit = probeMaps[at + 1u];
     rememberedRays = f32(u32(unpack2x16float(rememberedHit).y) >> 3u);
-    change = bitcast<f32>(probeMaps[giPositionAt(giLastHalf(), history) + GI_STATE_CHANGE]);
+    change = unpack2x16unorm(probeMaps[giPositionAt(giLastHalf(), history) + GI_STATE_CHANGE]);
   } else {
     remembered = max(giBeyondField(p, texelDir, n).rgb, vec3f(0.0));
   }
@@ -437,14 +437,14 @@ fn screenProbeTrace(@builtin(workgroup_id) wid: vec3u, @builtin(local_invocation
     }
   }
   let out = giRawAt(half, probe) + lid * 2u;
-  texelSums[lid] = vec2f(0.0);
+  var found = vec2f(0.0);
   if (count > 0.0) {
     let now = max(sum / count, vec3f(0.0));
     var kept = 0.0;
     if (!reference && rememberedRays > 0.0) {
-      kept = giTexelMemory(rememberedRays, change, borrowed);
+      kept = giTexelMemory(rememberedRays, change.x, borrowed);
       if (!borrowed) {
-        texelSums[lid] = vec2f(giLuminance(now), giLuminance(remembered)) * giRayImportance(cosine, 1.0, solidAngle);
+        found = vec2f(giLuminance(now), giLuminance(remembered)) * giRayImportance(cosine, 1.0, solidAngle);
       }
     }
     let light = mix(remembered, now, giTexelShare(kept, count));
@@ -463,23 +463,31 @@ fn screenProbeTrace(@builtin(workgroup_id) wid: vec3u, @builtin(local_invocation
     probeMaps[out] = giPackRadiance(remembered);
     probeMaps[out + 1u] = pack2x16float(vec2f(GI_SKY_FAR, f32(GI_SOURCE_NONE)));
   }
+  texelSums[lid] = vec3f(found, giLuminance(giUnpackRadiance(probeMaps[out])) * max(cosine, 0.0) * solidAngle);
   workgroupBarrier();
   if (lid == 0u) {
-    // The light found now and the light remembered over the same texels, and the two smoothed (probeMemory.ts).
-    var sums = vec2f(0.0);
+    // The light found now and the light remembered over the same texels, and the two smoothed; the probe's light, and what the pixels' histories
+    // showed of it up to last frame (probeMemory.ts).
+    var sums = vec3f(0.0);
     for (var k = 0u; k < ${GI_RAY_TEXELS}u; k++) {
       sums += texelSums[k];
     }
-    var slow = sums;
+    var slow = sums.xy;
+    var shown = -1.0;
     if (history != GI_NONE) {
       let last = giPositionAt(giLastHalf(), history);
-      slow = mix(vec2f(bitcast<f32>(probeMaps[last + GI_STATE_SMOOTH_NOW]), bitcast<f32>(probeMaps[last + GI_STATE_SMOOTH_MEMORY])), sums, giSumShare(change));
+      slow = mix(vec2f(bitcast<f32>(probeMaps[last + GI_STATE_SMOOTH_NOW]), bitcast<f32>(probeMaps[last + GI_STATE_SMOOTH_MEMORY])), slow, giSumShare(change.x));
+      if (!borrowed) {
+        shown = giShownLight(bitcast<f32>(probeMaps[last + GI_STATE_SHOWN]), bitcast<f32>(probeMaps[last + GI_STATE_LIGHT]), change.y, view.historyFrames);
+      }
     }
     let state = giPositionAt(half, probe);
     probeMaps[state + GI_STATE_NOW] = bitcast<u32>(sums.x);
     probeMaps[state + GI_STATE_MEMORY] = bitcast<u32>(sums.y);
     probeMaps[state + GI_STATE_SMOOTH_NOW] = bitcast<u32>(slow.x);
     probeMaps[state + GI_STATE_SMOOTH_MEMORY] = bitcast<u32>(slow.y);
+    probeMaps[state + GI_STATE_LIGHT] = bitcast<u32>(sums.z);
+    probeMaps[state + GI_STATE_SHOWN] = bitcast<u32>(shown);
     atomicAdd(&giCounters.raysScreen, atomicLoad(&sourceCounts[GI_SOURCE_SCREEN]));
     atomicAdd(&giCounters.raysField, atomicLoad(&sourceCounts[GI_SOURCE_FIELD]));
     atomicAdd(&giCounters.raysWorldProbe, atomicLoad(&sourceCounts[GI_SOURCE_WORLD_PROBE]));
