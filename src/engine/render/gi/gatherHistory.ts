@@ -42,9 +42,9 @@ import { fl, shaderSource, type ShaderSource } from "../shaderSource/shaderSourc
 /**
  * Frames the temporal filter averages at most: of the gather's light, of a traced reflection, and in reference mode.
  * Lumen's gather averages 10 (`r.Lumen.ScreenProbeGather.Temporal.MaxFramesAccumulated`) and leaves the rest to temporal
- * anti-aliasing, about ten more. The core draws none yet, so the gather averages both: 10 once it does (ADR 0821).
+ * anti-aliasing, without which no tier gathers (`giRules`).
  */
-export const GI_HISTORY_FRAMES = 20;
+export const GI_HISTORY_FRAMES = 10;
 export const GI_REFLECTION_FRAMES = 32;
 export const GI_REFERENCE_FRAMES = 256;
 /** The depth gap, as a share of the depth, past which history is rejected. */
