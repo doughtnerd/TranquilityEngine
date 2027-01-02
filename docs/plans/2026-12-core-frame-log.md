@@ -3162,3 +3162,14 @@ their own entries above.
   few pixels round two cars' lights mirrored in the wet road: open, minor. (The whole picture's numbers hold a person walking past a lit shop, a different way in each run.)
 - **Sharpening on the core (`6d928d29c`; 2027-01-02).** `PostProcessing.sharpening` did nothing there. RCAS runs in the tone map, 0.07 ms at 1080p; at the default of 0.25 the night city's
   road and edges are a little crisper, with no halos seen. What is left of D10′: dynamic resolution.
+- **The two timed rows again, with the upscaler and its fixes (2027-01-02, `6d928d29c`, laptop, High, 1920 x 1080, medians along each sample's camera path; no A/A launch, so no floor).**
+
+  | | Babylon | Core |
+  |---|---|---|
+  | Night City, GPU (one launch, `ba`) | 36.5 ms at 0.667 | 43.5 ms at 0.667; paired +4.1 (-0.4 to +6.9) |
+  | Night City, renderer CPU | 21.2 | 19.4; paired -2.9 |
+  | Tech demo, GPU (`ba`, `ab`) | 23.0, 22.7 at 0.5 | 25.0, 25.3 at 0.667, 1.78 times the pixels |
+  | Tech demo, renderer CPU | 20.0, 15.9 | 11.5, 9.7 |
+
+  Babylon's scale is its dynamic resolution's. The core leaves out what its console lists: post effects, water, particles, glass, sprites, UI.
+- **Found by it, fixed:** the core's `Graphics.frameStats` said the canvas was drawn whole whatever the scale. It says the planner's now, on the page and from the worker (protocol 23).

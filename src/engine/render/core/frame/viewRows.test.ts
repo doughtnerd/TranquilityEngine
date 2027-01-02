@@ -168,4 +168,28 @@ describe("a camera's moved picture (temporal anti-aliasing, task D10′)", () =>
       expect(Math.abs(at[1]![1]!)).toBeLessThanOrEqual(1 / 450);
     }
   });
+
+  it("is drawn smaller where the tier upscales it, and the stats say by how much; whole beside a camera that cannot be", async () => {
+    const world = World.require(), node = GameObject.create("eyes");
+    node.addBehavior(Camera, { cullingMask: 1, depth: 1, projection: "perspective" } as never);
+    surface = new CoreSurface(fakeDom(800, 450), world.settings, "runtime", { device: "null" });
+    expect(await surface.started).toBe(true);
+    const sizes = async (upscaling: string): Promise<number[]> => {
+      Graphics.upscaling = upscaling as typeof Graphics.upscaling;
+      surface!.sync(world);
+      surface!.render(world);
+      await tick();
+      const s = Graphics.frameStats;
+      return [s.internalWidth, s.internalHeight, s.outputWidth, s.outputHeight, s.scale];
+    };
+    const before = Graphics.upscaling;
+    try {
+      expect(await sizes("performance")).toEqual([400, 226, 800, 450, 0.5]);
+      expect(await sizes("nativeAA")).toEqual([800, 450, 800, 450, 1]);
+      node.addBehavior(Camera, { cullingMask: 2, depth: 2, projection: "orthographic" } as never);
+      expect(await sizes("performance")).toEqual([800, 450, 800, 450, 1]);
+    } finally {
+      Graphics.upscaling = before;
+    }
+  });
 });

@@ -82,11 +82,13 @@ import { Graphics } from "../../Graphics";
 import { renderSpace } from "../../renderOrigin";
 import type { RenderPolicyPort } from "../../renderPolicy";
 import { appliedPixelRatio, noRenderDiagnostics, type ObjectCounts, type PixelGrid, type ReadinessReport, type RenderDiagnostics, type RenderSurface } from "../../RenderSurface";
+import { internalSize } from "../../upscaling";
 import { surfaceOf } from "../../webSurface";
 import type { AssetMemory } from "../assets";
 import type { CoreDevice, CoreHost, FrameCapacities, FrameInputs, KeptPlace, PlanResult } from "../CoreHost";
 import type { CoreDeadError } from "../CoreMemory";
 import type { CoreReport } from "../coreReport";
+import { drawnScale } from "../drawnScale";
 import type { CoreFeed } from "../feeds";
 import type { DeviceProvider } from "../gpu/DeviceOwner";
 import { lossUnderAttach } from "../gpu/lossUnderAttach";
@@ -961,9 +963,9 @@ export class CoreSurface implements RenderSurface {
     s.submitMs = 0;
     s.cpuMs = this.syncMs + (now - renderBegan);
     s.frameMs = this.frameMs;
-    s.internalWidth = s.outputWidth = this.bufferWidth;
-    s.internalHeight = s.outputHeight = this.bufferHeight;
-    s.scale = 1;
+    s.scale = drawnScale(host, summary.viewCount);
+    s.internalWidth = internalSize((s.outputWidth = this.bufferWidth), s.scale);
+    s.internalHeight = internalSize((s.outputHeight = this.bufferHeight), s.scale);
   }
 
   /** `execute_frame` answered `status`, not OK: said once a status, unless the device is attaching or being recovered. */

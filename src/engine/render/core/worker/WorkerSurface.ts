@@ -100,6 +100,7 @@ import { Graphics } from "../../Graphics";
 import { renderSpace } from "../../renderOrigin";
 import type { RenderPolicyPort } from "../../renderPolicy";
 import { appliedPixelRatio, noRenderDiagnostics, type ObjectCounts, type PixelGrid, type ReadinessReport, type RenderDiagnostics, type RenderDraw, type RenderSurface } from "../../RenderSurface";
+import { internalSize } from "../../upscaling";
 import { surfaceOf } from "../../webSurface";
 import type { CoreDevice } from "../CoreMemory";
 import { coreReport, type CoreReport } from "../coreReport";
@@ -332,6 +333,8 @@ export class WorkerSurface implements RenderSurface {
   /** The worker plan's counts and the core's stats from its last answer; the pipelines and shaders made summed over the answers since the last frame built. */
   private drawCalls = 0;
   private triangles = 0;
+  /** How much smaller than it is shown the worker drew its last planned frame (`drawnScale.ts`). */
+  private drawnScale = 1;
   private gpuMs = NaN;
   private passMs: Record<string, number> | null = null;
   private drawListsMs = 0;
@@ -550,6 +553,7 @@ export class WorkerSurface implements RenderSurface {
     this.draws = null;
     this.drawCalls = 0;
     this.triangles = 0;
+    this.drawnScale = 1;
     this.gpuMs = NaN;
     this.passMs = null;
     this.drawListsMs = 0;
@@ -716,6 +720,7 @@ export class WorkerSurface implements RenderSurface {
     a.instances = data.instances;
     this.drawCalls = data.drawCalls;
     this.triangles = data.triangles;
+    if (data.views > 0) this.drawnScale = data.scale;
   }
 
   /** The worker's pass times into the surface's one record (a name keeps its key, as `FrameStats.passMs` promises). */
@@ -955,9 +960,9 @@ export class WorkerSurface implements RenderSurface {
     s.submitMs = 0;
     s.cpuMs = this.syncMs + (done - began);
     s.frameMs = this.frameMs;
-    s.internalWidth = s.outputWidth = this.sentWidth;
-    s.internalHeight = s.outputHeight = this.sentHeight;
-    s.scale = 1;
+    s.scale = this.drawnScale;
+    s.internalWidth = internalSize((s.outputWidth = this.sentWidth), s.scale);
+    s.internalHeight = internalSize((s.outputHeight = this.sentHeight), s.scale);
     s.drawCalls = this.drawCalls;
     s.triangles = this.triangles;
     s.gpuMs = this.gpuMs;

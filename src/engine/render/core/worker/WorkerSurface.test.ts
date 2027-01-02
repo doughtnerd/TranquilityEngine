@@ -485,7 +485,8 @@ describe("the core frame in a worker: the page's surface (W1)", () => {
     // The worker planned the page's rows from the packets alone: both cameras' views, and in each view's geometry pass
     // the cubes' one batch (a range) with its three instances; and drew the frame.
     expect(s.diagnostics().features.coreWorker).toMatchObject({ frames: 3, resyncs: 0, views: 2, ranges: 2, instances: 6, status: STATUS_OK });
-    expect(Graphics.frameStats.internalWidth).toBe(800);
+    // (the tier draws two thirds of each side and puts the frames together at the whole size)
+    expect([Graphics.frameStats.internalWidth, Graphics.frameStats.outputWidth]).toEqual([534, 800]);
     expect(Graphics.frameStats.backend).toBe("webgpu");
     expect(error).not.toHaveBeenCalled();
     expect(s.diagnostics().started).toBe(true);
@@ -714,7 +715,7 @@ describe("the core frame in a worker: the page's surface (W1)", () => {
       ],
       ["speaks protocol 99", () => new FakeWorker({ type: "ready", protocol: 99 })],
       // A worker built before CM4's seam S4 (protocol 20: table 33, a longer `Capacities`) is refused the same way.
-      ["speaks protocol 19 and this page 22", () => new FakeWorker({ type: "ready", protocol: 19 })],
+      ["speaks protocol 19 and this page 23", () => new FakeWorker({ type: "ready", protocol: 19 })],
     ];
     for (const [reason, spawn] of cases) {
       const fallback = fakeFallback();
@@ -908,7 +909,10 @@ describe("the core frame in a worker: pacing (W4′)", { timeout: 30_000 }, () =
     expect(pacing(s)).toMatchObject({ presented: 1, presentedAgeMs: 24, maxInFlight: MOST_IN_FLIGHT, inFlight: 1 });
     const stats = Graphics.frameStats;
     expect(stats.frameMs).toBe(40);
-    expect([stats.internalWidth, stats.internalHeight]).toEqual([800, 450]);
+    expect([stats.outputWidth, stats.outputHeight]).toEqual([800, 450]);
+    // as the worker says it drew them: two thirds of each side on this tier
+    expect([stats.internalWidth, stats.internalHeight]).toEqual([534, 300]);
+    expect(stats.scale).toBeCloseTo(2 / 3, 6);
     expect(Number.isNaN(stats.gpuMs)).toBe(true); // no pass is timed on the null device, as on the page's core frame
     expect(stats.passMs).toBeNull();
     expect(stats.coreSeamMs).toBe(0);

@@ -70,12 +70,14 @@ import type { FrameStats } from "../../frameStats";
  * changed its fields).
  * 21: CM4's task D13b (`framed`'s `counters`' `probeCapture`: a page of 21 would send a probe's faces for ever).
  * 22: CM4's task D8c1 (the `meshField` upload).
+ * 23: CM4's task D10′ (`framed`'s `scale`; and layout revision 15, amended: a packet's view parameters hold
+ * `sharpening`).
  *
  * **A mismatch is refused on both sides, loudly:** a worker told another version at `start` answers `failed` with both
  * numbers and makes nothing (`WorkerCore.ts`); a page whose worker answers `ready` with another version does not hand
  * it the canvas, says both numbers on the console and draws on the page (`WorkerSurface.ts`).
  */
-export const WORKER_PROTOCOL = 22;
+export const WORKER_PROTOCOL = 23;
 
 /**
  * **What a frame hands the worker's core besides its rows** (task W11): the bytes the page's row writers hand the core
@@ -331,7 +333,8 @@ export type FromWorker =
    * packet's rows and the page sends the next one whole; `views`, `ranges` and `instances` the worker's plan of the
    * frame (`PlanSummary`: view rows, pass ranges, instance entries; 0 for a refused frame), for the surface's
    * diagnostics; `drawCalls` and `triangles` the same plan's (0 unless `status` is `STATUS_OK`), for
-   * `Graphics.frameStats`; `buffer` the packet's buffer, handed back.
+   * `Graphics.frameStats`, as is `scale`, how much smaller than it is shown the canvas was drawn (`drawnScale.ts`; 1 for
+   * a refused frame); `buffer` the packet's buffer, handed back.
    *
    * **Times,** in ms of the worker's clock (durations, so the two threads' clocks need not agree): `queuedMs` from the
    * packet's arrival to the start of its draw (the worker's animation frame, and any frame still on the GPU before it);
@@ -402,6 +405,7 @@ export type FromWorker =
       readonly instances: number;
       readonly drawCalls: number;
       readonly triangles: number;
+      readonly scale: number;
       readonly queuedMs: number;
       readonly workerMs: number;
       readonly gpuDoneMs: number;

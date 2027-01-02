@@ -66,6 +66,7 @@ import { CoreHost, type PlanResult } from "../CoreHost";
 import type { CoreDevice } from "../CoreMemory";
 import { FRAME_RECORDS_MOST } from "../frameRecords";
 import { PLAN_STAGES, type CoreCounters } from "../coreReport";
+import { drawnScale } from "../drawnScale";
 import { DrawLog } from "../DrawLog";
 import { FrameStatsWriter } from "../FrameStatsWriter";
 import { createDeviceProvider, type DeviceFailure, type DeviceProvider, type DeviceState } from "../gpu/DeviceOwner";
@@ -105,6 +106,7 @@ function blankAnswer(): Answer {
     instances: 0,
     drawCalls: 0,
     triangles: 0,
+    scale: 1,
     queuedMs: 0,
     workerMs: 0,
     gpuDoneMs: 0,
@@ -462,7 +464,7 @@ export class WorkerCore {
   private readonly plan = { stagesUs: PLAN_STAGES.map(() => 0), passUs: 0 };
 
   /** What `run` found, for the `framed` answer: one object, filled again each frame. */
-  private readonly ran = { frame: 0, code: 0, dropped: false, executed: false, views: 0, ranges: 0, instances: 0, drawCalls: 0, triangles: 0, drawListsMs: 0, pipelinesMade: 0, shadersMade: 0, pipelinesPending: 0 };
+  private readonly ran = { frame: 0, code: 0, dropped: false, executed: false, views: 0, ranges: 0, instances: 0, drawCalls: 0, triangles: 0, scale: 1, drawListsMs: 0, pipelinesMade: 0, shadersMade: 0, pipelinesPending: 0 };
 
   /**
    * Step 5, at the frame's animation frame (`WorkerPacer`): one packet, one frame of the core (the file's header, "A
@@ -488,6 +490,7 @@ export class WorkerCore {
     const r = this.ran;
     r.dropped = r.executed = false;
     r.views = r.ranges = r.instances = r.drawCalls = r.triangles = r.drawListsMs = r.pipelinesMade = r.shadersMade = r.pipelinesPending = 0;
+    r.scale = 1;
     // The frame's own size, given the canvas and the present surface in this task, just before the draw (W9′).
     if (message.width > 0 && message.height > 0 && (message.width !== this.width || message.height !== this.height)) this.resize(message.width, message.height);
     this.retryPresent();
@@ -551,6 +554,7 @@ export class WorkerCore {
     a.instances = r.instances;
     a.drawCalls = r.drawCalls;
     a.triangles = r.triangles;
+    a.scale = r.scale;
     a.queuedMs = queuedMs;
     a.workerMs = workerMs;
     a.gpuDoneMs = 0;
@@ -710,6 +714,7 @@ export class WorkerCore {
     const r = this.ran;
     r.dropped = r.executed = false;
     r.views = r.ranges = r.instances = r.drawCalls = r.triangles = r.drawListsMs = r.pipelinesMade = r.shadersMade = r.pipelinesPending = 0;
+    r.scale = 1;
     r.frame = message.length >= PACKET_HEADER.stride ? u32At(new Uint8Array(message.buffer, 0, PACKET_HEADER.stride), PACKET_HEADER.fields.frame.offset) : 0;
     r.code = status;
     this.planned = false;
@@ -797,6 +802,7 @@ export class WorkerCore {
     r.views = summary.viewCount;
     r.ranges = summary.rangeCount;
     r.instances = summary.instanceCount;
+    r.scale = drawnScale(host, summary.viewCount);
     this.showViews(host, summary.viewCount);
     const code = host.executeFrame(this.surface);
     r.executed = true;
