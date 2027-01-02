@@ -2080,6 +2080,7 @@ const GI_SLOW_ERRORS: f32 = 2.0;
 const GI_DRIFT_NOISE: f32 = 0.05;
 const GI_DRIFT_MEAN: f32 = 20.0;
 const GI_DRIFT_FRAMES: f32 = 10.0;
+const GI_FADE_FRAMES: f32 = 2.0;
 fn giGuideLuminance(own: f32, brightestAround: f32) -> f32 {
   return max(own, brightestAround * GI_GUIDE_AROUND);
 }
@@ -2152,6 +2153,9 @@ fn giLightDrift(now: f32, shown: f32, squares: vec3f, probes: f32, maxFrames: f3
   }
   var frames: f32 = 1.0 + GI_DRIFT_MEAN * (spread + single * single) / (beyond * beyond);
   return clamp(1.0 - max(frames, GI_DRIFT_FRAMES) / max(maxFrames, 1.0), 0.0, 1.0);
+}
+fn giPictureChange(change: f32, drift: f32, maxFrames: f32) -> f32 {
+  return clamp(max(change, drift), 0.0, max(1.0 - GI_FADE_FRAMES / max(maxFrames, 1.0), 0.0));
 }
 fn giScreenHit(rayDepth: f32, sceneDepth: f32, thickness: f32) -> u32 {
   if (rayDepth <= sceneDepth) {
@@ -2937,7 +2941,7 @@ fn screenProbeFilter(@builtin(workgroup_id) wid: vec3u, @builtin(local_invocatio
     let own = vec2i(giRecordPixel(half, probe) / GI_SCREEN_PROBE_PIXELS);
     let change = max(giChangeAround(half, probe, own, p, n, depth, GI_STATE_NOW), giChangeAround(half, probe, own, p, n, depth, GI_STATE_SMOOTH_NOW));
     let drift = giChangeAround(half, probe, own, p, n, depth, GI_STATE_LIGHT);
-    probeMaps[at + GI_STATE_CHANGE] = pack2x16unorm(vec2f(change, max(change, drift)));
+    probeMaps[at + GI_STATE_CHANGE] = pack2x16unorm(vec2f(change, giPictureChange(change, drift, view.historyFrames)));
   }
   var weight = giFilterOwnWeight(giRayFacing(cosine));
   var sum = giRawRadiance(half, probe, lid) * weight;

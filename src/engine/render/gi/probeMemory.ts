@@ -30,7 +30,8 @@
  *   shows of its own light (`giShownLight`), and the gap between the two, over the same nine, shortens the pixels'
  *   histories (not the texels' memory): to the frames in which a mean's noise is as small as the gap, and never under
  *   `GI_DRIFT_FRAMES`, since a light that only moves needs a mean as well. A memory borrowed from the next cell tells
- *   neither: that probe saw the same light from elsewhere.
+ *   neither: that probe saw the same light from elsewhere. And where a change is found, the picture still fades to it,
+ *   over `GI_FADE_FRAMES` (`giPictureChange`): at once there and slower beside it, the edge of what was found showed.
  */
 import { fl, shaderSource, type ShaderSource } from "../shaderSource/shaderSource";
 
@@ -56,6 +57,8 @@ const GI_DRIFT_NOISE = 0.05;
 const GI_DRIFT_MEAN = 20;
 /** The frames a history keeps at least where the picture lags the light. */
 const GI_DRIFT_FRAMES = 10;
+/** The frames it keeps at least where the light was found to have changed. */
+const GI_FADE_FRAMES = 2;
 
 export const PROBE_MEMORY_RULES: ShaderSource = shaderSource(/* KSL */ `
 CONST(KF, GI_TEXEL_MEMORY) = ${fl(GI_TEXEL_MEMORY)};
@@ -69,6 +72,7 @@ CONST(KF, GI_SLOW_ERRORS) = ${fl(GI_SLOW_ERRORS)};
 CONST(KF, GI_DRIFT_NOISE) = ${fl(GI_DRIFT_NOISE)};
 CONST(KF, GI_DRIFT_MEAN) = ${fl(GI_DRIFT_MEAN)};
 CONST(KF, GI_DRIFT_FRAMES) = ${fl(GI_DRIFT_FRAMES)};
+CONST(KF, GI_FADE_FRAMES) = ${fl(GI_FADE_FRAMES)};
 
 // The light a texel is guided by: its own, or a share of its brightest neighbour's.
 FN(KF, giGuideLuminance, KF own, KF brightestAround) {
@@ -171,5 +175,10 @@ FN(KF, giLightDrift, KF now, KF shown, KV3 squares, KF probes, KF maxFrames) {
   }
   VAR(KF, frames) = 1.0 + GI_DRIFT_MEAN * (spread + single * single) / (beyond * beyond);
   return clamp(1.0 - max(frames, GI_DRIFT_FRAMES) / max(maxFrames, 1.0), 0.0, 1.0);
+}
+
+// How much of a pixel's history of maxFrames to let go of, 0 to 1, from the two above.
+FN(KF, giPictureChange, KF change, KF drift, KF maxFrames) {
+  return clamp(max(change, drift), 0.0, max(1.0 - GI_FADE_FRAMES / max(maxFrames, 1.0), 0.0));
 }
 `);

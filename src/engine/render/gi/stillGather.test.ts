@@ -32,6 +32,7 @@ const pack = f<(c: number[]) => number>("giPackRadiance");
 const unpack = f<(w: number) => number[]>("giUnpackRadiance");
 const knownShare = f<(rays: number) => number>("giKnownShare");
 const sumShare = f<(change: number) => number>("giSumShare");
+const pictureChange = f<(change: number, drift: number, maxFrames: number) => number>("giPictureChange");
 const shownLight = f<(shown: number, light: number, change: number, maxFrames: number) => number>("giShownLight");
 const lightChange = f<(now: number, memory: number, squares: number[], probes: number, smoothed: boolean) => number>("giLightChange");
 const lightDrift = f<(now: number, shown: number, squares: number[], probes: number, maxFrames: number) => number>("giLightDrift");
@@ -106,7 +107,8 @@ interface Probe {
 
 /** The wall's probes and some of its pixels, over frames. */
 class Wall {
-  static readonly CELLS: readonly [number, number] = [7, 4];
+  /** Cells of probes, across and down. */
+  private readonly cells: readonly [number, number];
   probes: (Probe | null)[] = [];
   readonly pixels: { px: number; py: number; light: number; frames: number; shown: number }[] = [];
   frame = 0;
@@ -117,9 +119,10 @@ class Wall {
   onSurface: (cell: number, frame: number) => boolean = () => true;
 
   /** rays: a probe's rays a frame, or every direction's exact light (what the passes come to without noise). */
-  constructor(private readonly rays: number | "every", private readonly edge = false) {
-    if (edge) this.onSurface = (cell, frame) => cell >= Wall.CELLS[0] || probeJitter(cell, frame, 16)[1]! >= EDGE;
-    for (let py = edge ? EDGE : 22; py < (edge ? 30 : 44); py += 5) for (let px = 26; px < 88; px += 5) this.pixels.push({ px, py, light: 0, frames: 0, shown: 0 });
+  constructor(private readonly rays: number | "every", private readonly edge = false, wide = false) {
+    this.cells = [wide ? 17 : 7, 4];
+    if (edge) this.onSurface = (cell, frame) => cell >= this.cells[0] || probeJitter(cell, frame, 16)[1]! >= EDGE;
+    for (let py = edge ? EDGE : 22; py < (edge ? 30 : 44); py += 5) for (let px = 26; px < (wide ? 250 : 88); px += 5) this.pixels.push({ px, py, light: 0, frames: 0, shown: 0 });
   }
 
   /** What a pixel shows of the wall: from 15 cm under the ceiling down, or, with its edge, from the ceiling. */
@@ -128,7 +131,7 @@ class Wall {
   }
 
   private trace(cell: number, frame: number, last: (Probe | null)[]): Probe {
-    const [cx, cy] = Wall.CELLS;
+    const [cx, cy] = this.cells;
     const [jx, jy] = probeJitter(cell, frame, 16) as [number, number];
     const p = this.at((cell % cx) * 16 + jx, Math.floor(cell / cx) * 16 + jy);
     // giReprojectProbe: the cell's own, else the nearest around.
@@ -191,7 +194,7 @@ class Wall {
   }
 
   private filter(cell: number): void {
-    const [cx, cy] = Wall.CELLS;
+    const [cx, cy] = this.cells;
     const probe = this.probes[cell]!;
     const around: { other: Probe; w: number }[] = [];
     for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) {
@@ -210,7 +213,7 @@ class Wall {
       return w1 > 0 ? rule(a / w1, b / w1, squares.map((v) => v / w1), (w1 * w1) / w2) : 0;
     };
     probe.change = Math.max(pooled((q) => q.now, (q) => q.memory, (a, b, c, d) => lightChange(a, b, c, d, false)), pooled((q) => q.smoothNow, (q) => q.smoothMemory, (a, b, c, d) => lightChange(a, b, c, d, true)));
-    probe.drift = Math.max(probe.change, pooled((q) => q.own, (q) => q.shown, (a, b, c, d) => lightDrift(a, b, c, d, GI_HISTORY_FRAMES)));
+    probe.drift = pictureChange(probe.change, pooled((q) => q.own, (q) => q.shown, (a, b, c, d) => lightDrift(a, b, c, d, GI_HISTORY_FRAMES)), GI_HISTORY_FRAMES);
     let told = 0, all = 0, light = 0;
     TEXELS.forEach((texel, t) => {
       const cosine = dot(texel.d, WALL_NORMAL), faces = facing(cosine);
@@ -230,7 +233,7 @@ class Wall {
   }
 
   step(): void {
-    const [cx, cy] = Wall.CELLS;
+    const [cx, cy] = this.cells;
     const frame = this.frame++, last = this.probes;
     this.probes = Array.from({ length: cx * cy }, (_, cell) => (this.onSurface(cell, frame) ? this.trace(cell, frame, last) : null));
     for (let cell = 0; cell < cx * cy; cell++) if (this.probes[cell]) this.filter(cell);
@@ -249,7 +252,7 @@ class Wall {
     const gx = (px + jx - 8) / 16, gy = (py + jy - 8) / 16, bx = Math.floor(gx), by = Math.floor(gy);
     let light = 0, known = 0, change = 0, weight = 0;
     for (let k = 0; k < 4; k++) {
-      const probe = this.probes[bx + (k & 1) + (by + (k >> 1)) * Wall.CELLS[0]];
+      const probe = this.probes[bx + (k & 1) + (by + (k >> 1)) * this.cells[0]];
       const w = (k & 1 ? gx - bx : 1 - gx + bx) * (k >> 1 ? gy - by : 1 - gy + by);
       if (probe) (light += probe.light * w), (known += probe.known * w), (change += probe.drift * w), (weight += w);
     }
@@ -341,8 +344,8 @@ describe("a wall beside a small bright panel (K114)", () => {
     expect(darkest).toBeGreaterThan(0.88);
   }, 120_000);
 
-  it("follows the panel going out at once, and dimmed to two fifths within half a second", () => {
-    for (const [left, checks] of [[0, [[2, 0.1], [8, 0.05]]], [0.4, [[16, 0.2], [32, 0.1]]]] as const) {
+  it("follows the panel going out within a quarter of a second, and dimmed to two fifths within half a second", () => {
+    for (const [left, checks] of [[0, [[8, 0.4], [16, 0.2], [32, 0.05]]], [0.4, [[16, 0.2], [32, 0.1]]]] as const) {
       const after = settled(left, 32).mean, walls = RUNS.map(() => new Wall(32));
       walls.forEach((wall, i) => ((wall.frame = RUNS[i]!), wall.run(WARM), (wall.panel = left)));
       let frames = 0;
@@ -376,6 +379,28 @@ describe("a wall beside a small bright panel (K114)", () => {
       // Before, 10.5 levels of it were left after 16 frames, 7 apart between one place and another, and 6.5 after 32.
       expect(average(gaps.flat()), `levels left after ${until} frames`).toBeLessThan(most);
       expect(average(gaps.map((g) => Math.max(...g) - Math.min(...g))), `levels apart after ${until} frames`).toBeLessThan(apart);
+    }
+  }, 120_000);
+
+  it("fades where a lamp was most of the light as it does beside that, with no edge between (K143)", () => {
+    const truth = new Wall("every", false, true), walls = RUNS.slice(0, 2).map((first) => {
+      const wall = new Wall(64, false, true);
+      (wall.frame = first), (wall.along = -0.4), (wall.panel = 0.4), wall.run(WARM), (wall.panel = 0);
+      return wall;
+    });
+    (truth.along = -0.4), (truth.panel = 0), (truth.frame = WARM), truth.run(20);
+    const after = truth.pixels.map((s) => level(s.light)), across = truth.pixels.filter((s) => s.py === truth.pixels[0]!.py).length, two = 6;
+    let frames = 0;
+    for (const [until, most] of [[2, 12], [7, 8], [18, 5]] as const) {
+      walls.forEach((wall) => wall.run(until - frames));
+      frames = until;
+      // The most that is left at one place over what is left two cells beside it: 22 levels where the change was found and
+      // taken at once, then 16, then 9.
+      const steps = walls.map((wall) => {
+        const left = wall.pixels.map((s, i) => level(s.light) - after[i]!);
+        return Math.max(...left.map((v, i) => (i % across >= two ? Math.abs(v - left[i - two]!) : 0)));
+      });
+      expect(average(steps), `the steepest step after ${until} frames`).toBeLessThan(most);
     }
   }, 120_000);
 

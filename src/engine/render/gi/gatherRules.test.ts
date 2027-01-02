@@ -45,6 +45,7 @@ const packRadiance = f<(c: number[]) => number>("giPackRadiance");
 const unpackRadiance = f<(word: number) => number[]>("giUnpackRadiance");
 const lightChange = f<(now: number, memory: number, squares: number[], probes: number, smoothed: boolean) => number>("giLightChange");
 const lightDrift = f<(now: number, shown: number, squares: number[], probes: number, maxFrames: number) => number>("giLightDrift");
+const pictureChange = f<(change: number, drift: number, maxFrames: number) => number>("giPictureChange");
 const shownLight = f<(shown: number, light: number, change: number, maxFrames: number) => number>("giShownLight");
 const adaptiveShare = f<(offset: number[], cell: number) => number>("giAdaptiveShare");
 
@@ -249,6 +250,8 @@ describe("the screen gather's rules (ADR 0784 §6)", () => {
     expect(drift(held.map((n) => [n * 0.05, 1]))).toBeCloseTo(1 - 10 / 32, 5); // never fewer
     expect(drift(noise.map((n) => [n - 0.2, 1]))).toBe(0); // where the probes disagree as widely, a mean is needed
     expect(lightDrift(0, 0, [0, 0, 0], 1, 32)).toBe(0);
+    // What was found is faded to over two frames at least, so that it has no edge beside what only drifts.
+    expect([pictureChange(0, 0.5, 32), pictureChange(0.6, 0.5, 32), pictureChange(1, 0.5, 32), pictureChange(1, 0, 1)]).toEqual([0.5, 0.6, 30 / 32, 0]);
     // What a history of 32 frames shows of a light that went from 1 to 0, and of one found to have changed.
     expect([shownLight(-1, 1, 0, 32), shownLight(1, 0, 0, 32), shownLight(1, 0, 0.5, 32), shownLight(1, 0, 1, 32)]).toEqual([1, 31 / 32, 15 / 16, 0]);
     expect([0, 0.5, 1].map((c) => historyFrames(32, 32, c))).toEqual([32, 16, 0]);

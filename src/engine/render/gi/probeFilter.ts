@@ -129,7 +129,7 @@ fn screenProbeFilter(@builtin(workgroup_id) wid: vec3u, @builtin(local_invocatio
     let own = vec2i(giRecordPixel(half, probe) / GI_SCREEN_PROBE_PIXELS);
     let change = max(giChangeAround(half, probe, own, p, n, depth, GI_STATE_NOW), giChangeAround(half, probe, own, p, n, depth, GI_STATE_SMOOTH_NOW));
     let drift = giChangeAround(half, probe, own, p, n, depth, GI_STATE_LIGHT);
-    probeMaps[at + GI_STATE_CHANGE] = pack2x16unorm(vec2f(change, max(change, drift)));
+    probeMaps[at + GI_STATE_CHANGE] = pack2x16unorm(vec2f(change, giPictureChange(change, drift, view.historyFrames)));
   }
   var weight = giFilterOwnWeight(giRayFacing(cosine));
   var sum = giRawRadiance(half, probe, lid) * weight;
