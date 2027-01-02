@@ -3048,5 +3048,6 @@ their own entries above.
   The full checks of K136 to K139 at `5194fc68f` passed: 3,125 tests in the named Vitest folders, 2,624 Rust tests, 1,412 modules and 84 kernels through
   Tint with only the known messages.
 - **K136 and K137 on the laptop (2027-01-02).** `gi3d` at `medium` and `high` and the new view `gi-panel`, at `50e02edd2`, without page errors. The sliding
-  panel's light goes with it, and the ceiling keeps none of it; the back wall is as even while it moves as when nothing does (0.16 of a level). `medium` and
+  panel's light goes with it, and the ceiling keeps none of it; the back wall's columns are as even at 2.5 and 5 s as when
+  nothing moves (0.16 of a level), but a small smudge comes and goes near its top as the panel passes the middle (K141). `medium` and
   `high` are nearer to each other, but not the same (K140).
