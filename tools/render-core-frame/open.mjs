@@ -46,11 +46,12 @@ function prepare({ environment, fields }) {
 /**
  * Opens the export `o.build` with the renderer `o.frame` ("core" or "babylon") and `o`'s tier, levels and environment
  * intensity (each null or left out for the scene's own), and waits until it draws with no pipeline to make. Returns
- * `{ page, holds, errors, warnings, close }`: what the page says it runs with, and its errors and warnings as they come. `size` in pixels.
+ * `{ page, holds, errors, warnings, close }`: what the page says it runs with, and its errors and warnings as they come. `size` in pixels;
+ * `o.args` more of the browser's own switches.
  */
 export async function openExport(o, { width, height }) {
   const build = resolve(o.build), project = JSON.stringify(servedProject(JSON.parse(readFileSync(join(build, "project", "project.json"), "utf8")), o));
-  const browser = await launchBrowser({ browser: o.browser, headless: false, software: false }, ["--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding"]);
+  const browser = await launchBrowser({ browser: o.browser, headless: false, software: false }, ["--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding", ...(o.args ?? [])]);
   const server = await serve(build, 0, null);
   const errors = [], warnings = new Set(), timeout = o.timeout * 1000;
   const close = async () => {
