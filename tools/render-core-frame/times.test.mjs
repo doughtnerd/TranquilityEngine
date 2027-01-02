@@ -25,5 +25,13 @@ test("a level asked for stands over the view's own", () => {
   const args = ["--build", "a", "--view", "gi-still-high"];
   assert.deepEqual([opening(parseArgs(args))].map((o) => [o.tier, o.gi, o.reflections, o.manyLights])[0], ["GIGather", "high", "high", null]);
   assert.deepEqual([opening(parseArgs([...args, "--reflections", "off"]))].map((o) => [o.tier, o.gi, o.reflections])[0], ["GIGather", "high", "off"]);
+  assert.equal(opening(parseArgs([...args, "--virtualShadows", "false"])).virtualShadows, false);
   assert.throws(() => parseArgs([...args, "--gi", "most"]));
+  assert.throws(() => parseArgs([...args, "--virtualShadows", "high"]));
+});
+
+test("a component's field is set by its type and name", () => {
+  const args = ["--build", "a", "--view", "city", "--set", "engine.Fog.noise=0", "--set", 'engine.Light.shadows="none"'];
+  assert.deepEqual(parseArgs(args).set, [{ type: "engine.Fog", field: "noise", value: 0 }, { type: "engine.Light", field: "shadows", value: "none" }]);
+  for (const bad of ["Fog=1", "engine.Fog.noise", "engine.Fog.noise=much"]) assert.throws(() => parseArgs(["--build", "a", "--view", "city", "--set", bad]), /--set/);
 });

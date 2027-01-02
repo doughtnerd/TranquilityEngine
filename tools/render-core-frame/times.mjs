@@ -12,18 +12,42 @@ import { openExport, QUALITIES } from "./open.mjs";
 import { VIEWS } from "./views.mjs";
 
 const USAGE = `node tools/render-core-frame/times.mjs --build DIR [--build DIR ...] --view NAME [--only TEXT] [--rounds N] [--seconds N] [--size WxH] [--json FILE]
-                 [--tier NAME] [--gi LEVEL] [--reflections LEVEL] [--manyLights LEVEL]
+                 [--tier NAME] [--gi LEVEL] [--reflections LEVEL] [--manyLights LEVEL] [--virtualShadows true|false]
+                 [--set COMPONENT.FIELD=JSON ...]
   --only TEXT   the passes with this in their name (the whole frame is given either way)
   --rounds N    how often each export is opened (default 3); --seconds N measured each time (default 12); --size default 1920x1080
-  --tier ...    in the place of the view's own: the tier, and its levels (off, low, medium, high); what one costs is the frame less the frame without it`;
+  --tier ...    in the place of the view's own: the tier, and its levels (off, low, medium, high); what one costs is the frame less the frame without it
+  --set ...     a field of every component of a type, set once the page is open: --set engine.Fog.noise=0`;
+
+/** `engine.Fog.noise=0` as `{ type, field, value }`. */
+function setting(text) {
+  const [, type, field, json] = /^([\w.]+)\.(\w+)=(.+)$/.exec(text) ?? [];
+  if (!type) throw new Error(`--set wants COMPONENT.FIELD=JSON, not "${text}"`);
+  try {
+    return { type, field, value: JSON.parse(json) };
+  } catch {
+    throw new Error(`--set ${type}.${field}: "${json}" is not JSON`);
+  }
+}
+
+/** In the page: sets the fields, and returns what there is nothing to set of. */
+function change(settings) {
+  const M = globalThis.__myco;
+  return settings.filter(({ type, field, value }) => {
+    const of = M.getComponentClass(type), all = of ? M.GameObject.findObjectsOfType(of).filter((c) => field in c) : [];
+    for (const c of all) c[field] = value;
+    return !all.length;
+  });
+}
 
 export function parseArgs(argv) {
-  const o = { build: [], view: null, only: "", rounds: 3, seconds: 12, size: "1920x1080", json: null, tier: null, gi: null, reflections: null, manyLights: null, frame: "core", browser: "msedge", timeout: 180 };
+  const o = { build: [], view: null, only: "", rounds: 3, seconds: 12, size: "1920x1080", json: null, tier: null, gi: null, reflections: null, manyLights: null, virtualShadows: null, set: [], frame: "core", browser: "msedge", timeout: 180 };
   for (let i = 0; i < argv.length; i += 2) {
     const key = argv[i].slice(2), v = argv[i + 1];
     if (!argv[i].startsWith("--") || !Object.hasOwn(o, key)) throw new Error(`no option ${argv[i]}`);
     if (v === undefined) throw new Error(`${argv[i]} wants a value`);
     if (key === "build") o.build.push(v);
+    else if (key === "set") o.set.push(setting(v));
     else o[key] = typeof o[key] === "number" ? Number(v) : v;
   }
   if (!o.build.length) throw new Error("--build is needed");
@@ -31,6 +55,10 @@ export function parseArgs(argv) {
   if (!/^\d+x\d+$/.test(o.size)) throw new Error(`--size wants WIDTHxHEIGHT, not "${o.size}"`);
   if (!Number.isInteger(o.rounds) || o.rounds < 1) throw new Error("--rounds wants a whole number from 1");
   for (const k of ["gi", "reflections", "manyLights"]) if (o[k] !== null && !QUALITIES.includes(o[k])) throw new Error(`--${k} wants one of ${QUALITIES.join(", ")}, not "${o[k]}"`);
+  if (o.virtualShadows !== null) {
+    if (!["true", "false"].includes(o.virtualShadows)) throw new Error(`--virtualShadows wants true or false, not "${o.virtualShadows}"`);
+    o.virtualShadows = o.virtualShadows === "true";
+  }
   if (!(o.seconds > 0)) throw new Error("--seconds wants a number of seconds");
   return o;
 }
@@ -59,7 +87,7 @@ export function rows(exports, only) {
 }
 
 /** What a page is opened with: the view's own, and what was asked for over it. */
-export const opening = (o) => ({ ...o, ...VIEWS[o.view].o, ...Object.fromEntries(["tier", "gi", "reflections", "manyLights"].filter((k) => o[k] !== null).map((k) => [k, o[k]])) });
+export const opening = (o) => ({ ...o, ...VIEWS[o.view].o, ...Object.fromEntries(["tier", "gi", "reflections", "manyLights", "virtualShadows"].filter((k) => o[k] !== null).map((k) => [k, o[k]])) });
 
 /** In the page: the mean of every pass's time over `seconds` of frames. */
 async function measure({ play, seconds }) {
@@ -89,6 +117,8 @@ async function run(o) {
   for (const b of turns(o.build.length, o.rounds)) {
     const { page, errors: seen, close } = await openExport({ ...opening(o), build: o.build[b], args: ["--enable-webgpu-developer-features"] }, { width, height });
     try {
+      const none = await page.evaluate(change, o.set);
+      if (none.length) throw new Error(`nothing to set: ${none.map((s) => `${s.type}.${s.field}`).join(", ")}`);
       await page.waitForTimeout(view.settle * 1000);
       const r = await page.evaluate(measure, { play: view.play.toString(), seconds: o.seconds });
       if (!r.timed) throw new Error("no pass was timed: the browser or the GPU has no timestamp queries");
