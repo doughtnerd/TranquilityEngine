@@ -23,7 +23,6 @@ import type { GiRules } from "./giRules";
 import { GI_HISTORY_FRAMES } from "./gatherHistory";
 import type { GiOutputs, GiView, GiViewTexture } from "./index";
 import { SCREEN_PROBE } from "./layout";
-import { GI_RAY_GUIDE } from "./probeRayMath";
 import { GI_DISPATCH_FOLD } from "./probeTrace";
 import { GI_VIEW_ENTRY, GI_VIEW_ENTRY_BINDINGS, giViewKernelWgsl, type GiViewEntry } from "./viewKernels";
 import { GI_VIEW, GI_VIEW_BINDINGS as V, GI_VIEW_FLAGS, GI_VIEW_GROUP, probeMapWords, screenProbeGrid } from "./viewLayout";
@@ -172,6 +171,8 @@ export class GiViewPass {
       this.run(pass, s, p, "screenProbePlace", (s.gridX + 7) >> 3, (s.gridY + 7) >> 3);
       if (this.adaptive) this.run(pass, s, p, "screenProbeAdaptive", (s.gridX * 2 + 7) >> 3, (s.gridY * 2 + 7) >> 3);
       this.run(pass, s, p, "screenProbeTrace", fx, fy);
+      this.run(pass, s, p, "screenProbeFilterFirst", fx, fy);
+      this.run(pass, s, p, "screenProbeFilterAgain", fx, fy);
       this.run(pass, s, p, "screenProbeFilter", fx, fy);
       this.run(pass, s, p, "gatherIntegrate", px, py);
       if (this.reflections !== "off") {
@@ -330,7 +331,6 @@ export class GiViewPass {
     f[GI_VIEW.REFLECTION_DISTANCE] = r ? r.traceDistance : 0;
     u[GI_VIEW.DEBUG_MODE] = v.debug !== null ? GI_DEBUG_MODE[v.debug] : 0;
     u[GI_VIEW.PARITY] = s.parity;
-    f[GI_VIEW.GUIDE] = GI_RAY_GUIDE;
     f[GI_VIEW.EXPOSURE_RATIO] = v.sceneColorExposure > 0 ? 1 / v.sceneColorExposure : 1;
     f[GI_VIEW.HISTORY_FRAMES] = GI_HISTORY_FRAMES;
     f[GI_VIEW.COLOR_MIPS] = v.sceneColorMips;

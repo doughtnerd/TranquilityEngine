@@ -34,9 +34,11 @@ const TEXTURE_VIEW: u8 = 1;
 /// A view that goes on, at the medium quality.
 const ON: Told = Told { reset: false, screen_steps: 16 };
 /// The kernels of a view that goes on, in their order.
-const STEADY: [&str; 8] = [
+const STEADY: [&str; 10] = [
     "screen_probe_place",
     "screen_probe_trace",
+    "screen_probe_filter_first",
+    "screen_probe_filter_again",
     "screen_probe_filter",
     "gather_integrate",
     "reflection_trace",
@@ -77,7 +79,7 @@ fn a_frame_lights_the_world_gathers_the_view_and_keeps_its_colour() {
     assert_eq!(kernels(&lit, &frame, GATHER), STEADY);
     // 640 by 360: 40 by 23 probes on the screen, and the pixels in groups of 8
     let [probes, pixels] = [[5, 3, 1], [80, 45, 1]];
-    assert_eq!(groups(frame.compute(GATHER)), [probes, [920, 1, 1], [920, 1, 1], pixels, pixels, pixels, pixels, pixels]);
+    assert_eq!(groups(frame.compute(GATHER)), [probes, [920, 1, 1], [920, 1, 1], [920, 1, 1], [920, 1, 1], pixels, pixels, pixels, pixels, pixels]);
     let levels = [[80, 45, 1], [40, 23, 1], [20, 12, 1], [10, 6, 1], [5, 3, 1], [3, 2, 1]];
     assert_eq!(groups(frame.compute(KEEP)), levels);
     assert_eq!((gi::laid(&frame), gi::layers(&lit, &frame, 1)), (1, vec![[0, 1]]));
@@ -199,7 +201,7 @@ fn four_views_are_gathered_in_the_passes_of_one() {
     let order = [GEOMETRY, WORLD, GATHER, LAY, COLOUR, KEEP, TONEMAP];
     for frame in [&still, &moving] {
         assert_eq!(frame.order(&order), order);
-        assert_eq!([WORLD, GATHER, KEEP].map(|label| frame.compute(label).dispatches.len()), [3, 4 * 8, 4 * 6]);
+        assert_eq!([WORLD, GATHER, KEEP].map(|label| frame.compute(label).dispatches.len()), [3, 4 * STEADY.len(), 4 * 6]);
         assert_eq!((frame.passes(LAY).len(), gi::laid(frame)), (1, 4), "one draw a view, in the shared targets");
         assert_eq!(Lit::made(frame), [""; 0], "nothing is made");
         assert_eq!(gi::told(&lit, frame), [ON; 4]);

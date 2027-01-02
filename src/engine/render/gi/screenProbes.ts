@@ -31,9 +31,8 @@ CONST(KF, GI_ADAPTIVE_THRESHOLD) = ${GI_ADAPTIVE_THRESHOLD};
 
 // The pixel offset inside a cell of cellPixels a side for cell index cell in frame frame: a different pixel each frame.
 FN(KV2, giProbeJitter, KU cell, KU frame, KF cellPixels) {
-  VAR(KF, a) = giHash(cell * 1973u + frame * 9277u);
-  VAR(KF, b) = giHash(cell * 7919u + frame * 6007u + 1u);
-  return KV2(min(floor(a * cellPixels), cellPixels - 1.0), min(floor(b * cellPixels), cellPixels - 1.0));
+  VAR(KV2, at) = giSpread(cell, frame) * cellPixels;
+  return KV2(min(floor(at.x), cellPixels - 1.0), min(floor(at.y), cellPixels - 1.0));
 }
 
 // How well a probe at q stands for a pixel at p (normal n, view depth depth): 1 on the pixel's plane, 0 at

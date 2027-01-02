@@ -402,12 +402,12 @@ describe("createGlobalIllumination's views (ADR 0784 §6–§7, §11, waves 4–
     const { e, log, bound } = encoder();
     gi.encodeView(e, cameraView());
     // A view's first frame: its history is new, so the diffuse's bilateral runs too (ADR 0821 gap 14).
-    expect(viewEntries(log)).toEqual(["gi.screenProbePlace", "gi.screenProbeTrace", "gi.screenProbeFilter", "gi.gatherIntegrate", "gi.gatherHistory", "gi.diffuseBilateral"]);
+    expect(viewEntries(log)).toEqual(["gi.screenProbePlace", "gi.screenProbeTrace", "gi.screenProbeFilterFirst", "gi.screenProbeFilterAgain", "gi.screenProbeFilter", "gi.gatherIntegrate", "gi.gatherHistory", "gi.diffuseBilateral"]);
     // 320 x 180: 20 x 12 grid probes (16 px cells), 8 x 8 workgroups of cells and pixels.
     expect(log[log.indexOf("gi.screenProbePlace") + 1]).toBe("dispatch 3");
     expect(log[log.indexOf("gi.screenProbeTrace") + 1]).toBe("dispatch 240");
     expect(log[log.indexOf("gi.gatherIntegrate") + 1]).toBe("dispatch 40");
-    for (const entry of ["screenProbePlace", "screenProbeTrace", "screenProbeFilter", "gatherIntegrate", "gatherHistory", "diffuseBilateral"] as GiViewEntry[]) {
+    for (const entry of ["screenProbePlace", "screenProbeTrace", "screenProbeFilterFirst", "screenProbeFilterAgain", "screenProbeFilter", "gatherIntegrate", "gatherHistory", "diffuseBilateral"] as GiViewEntry[]) {
       const spec = GI_VIEW_ENTRY_BINDINGS[entry];
       const group = made.groups.find((g) => g.label === `gi.${entry}.view`)!;
       expect(group.entries.map((x) => x.binding)).toEqual([...spec.view]);
@@ -423,8 +423,8 @@ describe("createGlobalIllumination's views (ADR 0784 §6–§7, §11, waves 4–
 
   it("adds adaptive probes at high, and traced reflections when they're on", () => {
     for (const [tier, expected] of [
-      [tiers.high, ["gi.screenProbePlace", "gi.screenProbeAdaptive", "gi.screenProbeTrace", "gi.screenProbeFilter", "gi.gatherIntegrate", "gi.reflectionTrace", "gi.reflectionResolve", "gi.gatherHistory", "gi.diffuseBilateral", "gi.reflectionBilateral"]],
-      [tiers.mediumReflections, ["gi.screenProbePlace", "gi.screenProbeTrace", "gi.screenProbeFilter", "gi.gatherIntegrate", "gi.reflectionTrace", "gi.reflectionResolve", "gi.gatherHistory", "gi.diffuseBilateral", "gi.reflectionBilateral"]],
+      [tiers.high, ["gi.screenProbePlace", "gi.screenProbeAdaptive", "gi.screenProbeTrace", "gi.screenProbeFilterFirst", "gi.screenProbeFilterAgain", "gi.screenProbeFilter", "gi.gatherIntegrate", "gi.reflectionTrace", "gi.reflectionResolve", "gi.gatherHistory", "gi.diffuseBilateral", "gi.reflectionBilateral"]],
+      [tiers.mediumReflections, ["gi.screenProbePlace", "gi.screenProbeTrace", "gi.screenProbeFilterFirst", "gi.screenProbeFilterAgain", "gi.screenProbeFilter", "gi.gatherIntegrate", "gi.reflectionTrace", "gi.reflectionResolve", "gi.gatherHistory", "gi.diffuseBilateral", "gi.reflectionBilateral"]],
     ] as const) {
       const { gi, step } = running(tier);
       step(1);
@@ -558,7 +558,7 @@ describe("createGlobalIllumination's views (ADR 0784 §6–§7, §11, waves 4–
       // Settled: no dispatch (not one with nothing to do), and the temporal filter's output is copied as it was.
       for (let f = 0; f < 8; f++) {
         const drawn = draw(v);
-        expect(drawn.entries).toEqual(["gi.screenProbePlace", "gi.screenProbeTrace", "gi.screenProbeFilter", "gi.gatherIntegrate", "gi.gatherHistory"]);
+        expect(drawn.entries).toEqual(["gi.screenProbePlace", "gi.screenProbeTrace", "gi.screenProbeFilterFirst", "gi.screenProbeFilterAgain", "gi.screenProbeFilter", "gi.gatherIntegrate", "gi.gatherHistory"]);
         expect(drawn.copied).toBe(true);
       }
       // Per parity it reads the diffuse the temporal filter wrote that frame, and how long it has seen the surface (the

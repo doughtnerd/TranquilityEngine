@@ -1,29 +1,36 @@
 /**
- * Screen-probe ray guiding's maths (ADR 0784 §6, T34; Wright 2021 s. 43–52, "importance sampling" of the BRDF and last
- * frame's radiance), in KSL: compiled into the trace kernel (`probeRays.ts`) and run as JavaScript by
- * `gatherRules.test.ts`. Renderer-neutral, no Babylon. Internal: not public API.
+ * Which rays a screen probe sends (ADR 0784 §6, T34), as Lumen's structured importance sampling does it (Wright,
+ * "Radiance Caching for Real-Time Global Illumination", SIGGRAPH 2021, s. 43–55), in KSL: compiled into the trace kernel
+ * and run as JavaScript by `gatherRules.test.ts`. Renderer-neutral, no Babylon. Internal: not public API.
  *
- * A probe's 64 octahedral texels are its directions. A frame traces `n` rays (32 at `medium`, 64 at `high`). Each
- * texel's chance is a mixture: `1 − guide` of it spread evenly over the texels facing the probe's hemisphere (so every
- * direction that can light the pixel is reached), `guide` of it by the texel's importance, cos × last frame's
- * reprojected radiance (luminance) × its solid angle. The rays are stratified through the mixture's CDF (`(r + u) / n`
- * for ray `r`), which supersamples bright directions (the small sign once seen is traced every frame) and culls dark
- * ones. A texel's estimate is the mean of its rays' radiance; texels no ray reached keep last frame's (reprojected)
- * value, or, with no history, the world probes' (`probeTrace.ts`).
+ * A probe's 64 octahedral texels are its directions. **Each that can light its surface is asked every frame**, by one ray
+ * somewhere within it; only those the surface hardly takes light from, by its cosine, are left out (`giRayWorth`). The
+ * rays they leave go to the brightest directions, by last frame's light there times the cosine: three spare rays and the
+ * texel's own make four, one in each quarter of it (`giRaysOfTexel`, `giRayPlace`). Last frame's light never leaves a
+ * direction out ("we might have missed that small bright light source last frame but we still need to trace in that
+ * direction", s. 52). With fewer rays than directions (`medium`'s 32) those of the least cosine go without.
+ *
+ * A texel's light is the mean of its rays. One without a ray is left to its neighbours in the filter (`probeFilter.ts`).
  */
 import { shaderSource, type ShaderSource } from "../shaderSource/shaderSource";
 
-/** The guide's share of the ray choice once a probe has history (0: uniform). To tune on a GPU. */
-export const GI_RAY_GUIDE = 0.75;
-
 /** Texels a probe's map has. */
 export const GI_RAY_TEXELS = 64;
+/** The share of an even spread's light a direction must at least give a surface to be asked (Lumen's `MinPDFToTrace`). */
+const GI_RAY_CULL = 0.1;
 
 export const PROBE_RAY_RULES: ShaderSource = shaderSource(/* KSL */ `
-// The importance of a texel: its direction's cosine with the probe's normal (0 below the horizon) times last frame's
-// luminance there times the texel's solid angle.
-FN(KF, giRayImportance, KF cosine, KF luminance, KF solidAngle) {
-  return max(cosine, 0.0) * max(luminance, 0.0) * solidAngle;
+CONST(KF, GI_RAY_CULL) = ${GI_RAY_CULL};
+
+// What a surface takes of the light from a texel: its direction's cosine with the normal (0 below the horizon) times the
+// texel's solid angle.
+FN(KF, giRayShare, KF cosine, KF solidAngle) {
+  return max(cosine, 0.0) * solidAngle;
+}
+
+// Whether a texel of that share is worth a ray: of the shares' sum, pi, a tenth of a 64th at least.
+FN(KB, giRayWorth, KF share) {
+  return share > GI_RAY_CULL * 3.141592653589793 / ${GI_RAY_TEXELS}.0;
 }
 
 // Whether a texel faces the probe's hemisphere (its centre's cosine above -0.2: texels across the horizon count).
@@ -31,82 +38,70 @@ FN(KB, giRayFacing, KF cosine) {
   return cosine > -0.2;
 }
 
-// A texel's chance: (1 - guide) spread over the facing texels, guide by importance (none: uniform over the facing).
-FN(KF, giRayPdf, KF importance, KF importanceSum, KB facing, KF facingCount, KF guide) {
-  if (!facing) {
-    return 0.0;
+// A texel's rays of a frame's rays: before texels with a larger share and brighter texels with more light to give, of asked
+// texels that are worth a ray.
+FN(KU, giRaysOfTexel, KB worth, KU before, KU brighter, KU asked, KU rays) {
+  if (!worth || before >= rays) {
+    return 0u;
   }
-  VAR(KF, even) = 1.0 / max(facingCount, 1.0);
-  if (importanceSum <= 0.0) {
-    return even;
+  if (brighter < (rays - min(asked, rays)) / 3u) {
+    return 4u;
   }
-  return mix(even, importance / importanceSum, guide);
+  return 1u;
 }
 
-// Ray r of n's point on the CDF, stratified with jitter u in [0, 1).
-FN(KF, giRayStratum, KU r, KU n, KF u) {
-  return (KF(r) + u) / KF(max(n, 1u));
-}
-
-// The texel whose CDF bucket holds x: the first texel whose running sum passes it (the last facing texel at the top).
-FN(KU, giRayPick, KF[${GI_RAY_TEXELS}] cdf, KF x) {
-  VAR(KU, pick) = ${GI_RAY_TEXELS - 1}u;
-  VAR(KB, found) = false;
-  for (VAR(KI, i) = 0; i < ${GI_RAY_TEXELS}; i++) {
-    if (!found && x < cdf[i]) {
-      pick = KU(i);
-      found = true;
-    }
+// Where in its texel ([0, 1) each way) ray k of count goes, for a point u of the unit square: anywhere, or in the k-th quarter.
+FN(KV2, giRayPlace, KU k, KU count, KV2 u) {
+  if (count < 4u) {
+    return u;
   }
-  return pick;
+  return (KV2(KF(k & 1u), KF(k >> 1u)) + u) * 0.5;
 }
 `);
 
 /**
- * WGSL: the trace workgroup's ray choice (64 threads, one a texel). Needs `GI_RAY_GUIDE`, the workgroup arrays
- * `rayCdf` and `rayTexel`, and the rules above. `giChooseRays(lid, importance, facing, n, guide, seed)` fills
- * `rayTexel[0..n)`.
+ * WGSL: the trace workgroup's ray choice (64 threads, one a texel): `giChooseRays(lid, share, light, n)`, a texel's share
+ * and its share times last frame's light, fills `rayTexel[0..rayCount)` with each ray's texel, its number there and how
+ * many that texel has (8 bits each).
  */
 export const PROBE_RAYS_WGSL = /* wgsl */ `
-var<workgroup> rayImportance: array<f32, ${GI_RAY_TEXELS}>;
-var<workgroup> rayFacing: array<u32, ${GI_RAY_TEXELS}>;
-var<workgroup> rayCdf: array<f32, ${GI_RAY_TEXELS}>;
+var<workgroup> rayShare: array<f32, ${GI_RAY_TEXELS}>;
+var<workgroup> rayLight: array<f32, ${GI_RAY_TEXELS}>;
+var<workgroup> rayAsked: array<u32, ${GI_RAY_TEXELS}>;
+var<workgroup> rayCounts: array<u32, ${GI_RAY_TEXELS}>;
 var<workgroup> rayTexel: array<u32, ${GI_RAY_TEXELS}>;
+var<workgroup> rayCount: u32;
 
-fn giChooseRays(lid: u32, importance: f32, facing: bool, n: u32, guide: f32, seed: u32) {
-  rayImportance[lid] = importance;
-  rayFacing[lid] = select(0u, 1u, facing);
+fn giChooseRays(lid: u32, share: f32, light: f32, n: u32) {
+  rayShare[lid] = share;
+  rayLight[lid] = light;
   workgroupBarrier();
-  if (lid == 0u) {
-    var sum = 0.0;
-    var count = 0.0;
-    for (var i = 0u; i < ${GI_RAY_TEXELS}u; i++) {
-      sum += rayImportance[i];
-      count += f32(rayFacing[i]);
-    }
-    var running = 0.0;
-    for (var i = 0u; i < ${GI_RAY_TEXELS}u; i++) {
-      running += giRayPdf(rayImportance[i], sum, rayFacing[i] != 0u, count, guide);
-      rayCdf[i] = running;
-    }
-    // The top bucket ends at the last texel with a chance (rounding must not leave x past every bucket).
-    for (var i = ${GI_RAY_TEXELS - 1}u; i > 0u; i--) {
-      if (rayCdf[i] > rayCdf[i - 1u]) {
-        rayCdf[i] = 2.0;
-        break;
-      }
-    }
+  var before = 0u;
+  var asked = 0u;
+  for (var i = 0u; i < ${GI_RAY_TEXELS}u; i++) {
+    let other = rayShare[i];
+    asked += select(0u, 1u, giRayWorth(other));
+    before += select(0u, 1u, other > share || (other == share && i < lid));
   }
+  let worth = giRayWorth(share);
+  rayAsked[lid] = select(0u, 1u, worth && before < n);
   workgroupBarrier();
-  if (lid < n) {
-    let x = giRayStratum(lid, n, giHash(seed * 64u + lid));
-    var pick = ${GI_RAY_TEXELS - 1}u;
-    for (var i = ${GI_RAY_TEXELS}u; i > 0u; i--) {
-      if (x < rayCdf[i - 1u]) {
-        pick = i - 1u;
-      }
-    }
-    rayTexel[lid] = pick;
+  var brighter = 0u;
+  for (var i = 0u; i < ${GI_RAY_TEXELS}u; i++) {
+    brighter += select(0u, 1u, rayAsked[i] == 1u && (rayLight[i] > light || (rayLight[i] == light && i < lid)));
+  }
+  rayCounts[lid] = giRaysOfTexel(worth, before, brighter, asked, n);
+  workgroupBarrier();
+  var first = 0u;
+  for (var i = 0u; i < lid; i++) {
+    first += rayCounts[i];
+  }
+  let own = rayCounts[lid];
+  for (var k = 0u; k < own; k++) {
+    rayTexel[first + k] = lid | (k << 8u) | (own << 16u);
+  }
+  if (lid == ${GI_RAY_TEXELS - 1}u) {
+    rayCount = first + own;
   }
   workgroupBarrier();
 }

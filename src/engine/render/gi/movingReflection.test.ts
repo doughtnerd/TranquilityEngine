@@ -3,7 +3,7 @@
 // frame, the history smears the reflection while the camera moves.
 import { describe, expect, it } from "vitest";
 import { MIRROR_IMAGE } from "../mirrorImage";
-import { GI_HISTORY_FRAMES } from "./gatherHistory";
+import { GI_REFLECTION_FRAMES } from "./gatherHistory";
 
 const rules = MIRROR_IMAGE.js();
 const curvature = rules.fn("mirrorCurvature") as unknown as (normalStep: number[], positionStep: number[]) => number;
@@ -78,9 +78,9 @@ describe("a reflection's place last frame (K128)", () => {
     const centre: V = [1.3, 1.25, 1.2], pixels = around(centre, 54, 5);
     const flat = beside(ball(centre, 0.45), pixels, false), found = beside(ball(centre, 0.45), pixels, true);
     // (over the frames a history holds: some 6 pixels in the middle and 11 in the worst tenth as a flat mirror)
-    expect(flat[0] * GI_HISTORY_FRAMES).toBeGreaterThan(4);
-    expect(found[0] * GI_HISTORY_FRAMES).toBeLessThan(0.5);
-    expect(found[1] * GI_HISTORY_FRAMES).toBeLessThan(1.5);
+    expect(flat[0] * GI_REFLECTION_FRAMES).toBeGreaterThan(4);
+    expect(found[0] * GI_REFLECTION_FRAMES).toBeLessThan(0.5);
+    expect(found[1] * GI_REFLECTION_FRAMES).toBeLessThan(1.5);
   });
 
   it("is a flat mirror's on a flat mirror", () => {

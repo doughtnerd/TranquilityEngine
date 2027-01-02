@@ -24,7 +24,7 @@ pub const LIGHT_GRID: Kernel = Kernel {
     workgroup: [64, 1, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 65584]],
+    parts: &[[0, 65828]],
     module: 1,
     bindings: &[
         Binding::new(0, Source::Graph("gi.params"), Bind::Uniform),
@@ -40,7 +40,7 @@ pub const VOXEL_SURFACE: Kernel = Kernel {
     workgroup: [64, 1, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 65584]],
+    parts: &[[0, 65828]],
     module: 1,
     bindings: &[
         Binding::new(0, Source::Graph("gi.params"), Bind::Uniform),
@@ -70,7 +70,7 @@ pub const VOXEL_LIGHT: Kernel = Kernel {
     workgroup: [64, 1, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 65584]],
+    parts: &[[0, 65828]],
     module: 1,
     bindings: &[
         Binding::new(0, Source::Graph("gi.params"), Bind::Uniform),
@@ -101,7 +101,7 @@ pub const PROBE_TRACE: Kernel = Kernel {
     workgroup: [64, 1, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 65584]],
+    parts: &[[0, 65828]],
     module: 1,
     bindings: &[
         Binding::new(0, Source::Graph("gi.params"), Bind::Uniform),
@@ -132,7 +132,7 @@ pub const PROBE_PUBLISH: Kernel = Kernel {
     workgroup: [64, 1, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 65584]],
+    parts: &[[0, 65828]],
     module: 1,
     bindings: &[
         Binding::new(0, Source::Graph("gi.params"), Bind::Uniform),
@@ -151,7 +151,7 @@ pub const COLOR_COPY: Kernel = Kernel {
     workgroup: [8, 8, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[65584, 66779]],
+    parts: &[[65828, 67023]],
     module: 2,
     bindings: &[
         Binding::new(0, Source::GraphOfView("scene_colour"), sampled(LOADED, TextureViewDimension::D2)),
@@ -167,7 +167,7 @@ pub const COLOR_DOWN_0: Kernel = Kernel {
     workgroup: [8, 8, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[65584, 66779]],
+    parts: &[[65828, 67023]],
     module: 2,
     bindings: &[
         Binding::new(0, Source::GraphOfView("gi.color_history"), sampled(LOADED, TextureViewDimension::D2)).part(Subresource::WHOLE.at_mip(0)),
@@ -183,7 +183,7 @@ pub const COLOR_DOWN_1: Kernel = Kernel {
     workgroup: [8, 8, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[65584, 66779]],
+    parts: &[[65828, 67023]],
     module: 2,
     bindings: &[
         Binding::new(0, Source::GraphOfView("gi.color_history"), sampled(LOADED, TextureViewDimension::D2)).part(Subresource::WHOLE.at_mip(1)),
@@ -199,7 +199,7 @@ pub const COLOR_DOWN_2: Kernel = Kernel {
     workgroup: [8, 8, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[65584, 66779]],
+    parts: &[[65828, 67023]],
     module: 2,
     bindings: &[
         Binding::new(0, Source::GraphOfView("gi.color_history"), sampled(LOADED, TextureViewDimension::D2)).part(Subresource::WHOLE.at_mip(2)),
@@ -215,7 +215,7 @@ pub const COLOR_DOWN_3: Kernel = Kernel {
     workgroup: [8, 8, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[65584, 66779]],
+    parts: &[[65828, 67023]],
     module: 2,
     bindings: &[
         Binding::new(0, Source::GraphOfView("gi.color_history"), sampled(LOADED, TextureViewDimension::D2)).part(Subresource::WHOLE.at_mip(3)),
@@ -231,7 +231,7 @@ pub const COLOR_DOWN_4: Kernel = Kernel {
     workgroup: [8, 8, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[65584, 66779]],
+    parts: &[[65828, 67023]],
     module: 2,
     bindings: &[
         Binding::new(0, Source::GraphOfView("gi.color_history"), sampled(LOADED, TextureViewDimension::D2)).part(Subresource::WHOLE.at_mip(4)),
@@ -247,7 +247,7 @@ pub const SCREEN_PROBE_PLACE: Kernel = Kernel {
     workgroup: [8, 8, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 65584], [66779, 139049]],
+    parts: &[[0, 65828], [67023, 130819]],
     module: 3,
     bindings: &[
         Binding::new(200, Source::GraphOfView("gi.view"), Bind::Uniform),
@@ -265,7 +265,7 @@ pub const SCREEN_PROBE_TRACE: Kernel = Kernel {
     workgroup: [64, 1, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 65584], [66779, 139049]],
+    parts: &[[0, 65828], [67023, 130819]],
     module: 3,
     bindings: &[
         Binding::new(0, Source::Graph("gi.params"), Bind::Uniform),
@@ -292,6 +292,38 @@ pub const SCREEN_PROBE_TRACE: Kernel = Kernel {
     ],
 };
 
+pub const SCREEN_PROBE_FILTER_FIRST: Kernel = Kernel {
+    name: "gi.screen_probe_filter_first",
+    label: "global_illumination/screen_probe_filter_first/kernel",
+    entry: "screenProbeFilterFirst",
+    workgroup: [64, 1, 1],
+    sized_by: None,
+    text: TEXT,
+    parts: &[[0, 65828], [67023, 130819]],
+    module: 3,
+    bindings: &[
+        Binding::new(200, Source::GraphOfView("gi.view"), Bind::Uniform),
+        Binding::new(201, Source::GraphOfView("gi.records"), Bind::StorageReadWrite),
+        Binding::new(202, Source::GraphOfView("gi.maps"), Bind::StorageReadWrite),
+    ],
+};
+
+pub const SCREEN_PROBE_FILTER_AGAIN: Kernel = Kernel {
+    name: "gi.screen_probe_filter_again",
+    label: "global_illumination/screen_probe_filter_again/kernel",
+    entry: "screenProbeFilterAgain",
+    workgroup: [64, 1, 1],
+    sized_by: None,
+    text: TEXT,
+    parts: &[[0, 65828], [67023, 130819]],
+    module: 3,
+    bindings: &[
+        Binding::new(200, Source::GraphOfView("gi.view"), Bind::Uniform),
+        Binding::new(201, Source::GraphOfView("gi.records"), Bind::StorageReadWrite),
+        Binding::new(202, Source::GraphOfView("gi.maps"), Bind::StorageReadWrite),
+    ],
+};
+
 pub const SCREEN_PROBE_FILTER: Kernel = Kernel {
     name: "gi.screen_probe_filter",
     label: "global_illumination/screen_probe_filter/kernel",
@@ -299,7 +331,7 @@ pub const SCREEN_PROBE_FILTER: Kernel = Kernel {
     workgroup: [64, 1, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 65584], [66779, 139049]],
+    parts: &[[0, 65828], [67023, 130819]],
     module: 3,
     bindings: &[
         Binding::new(13, Source::Graph("gi.solid_angles"), Bind::StorageRead),
@@ -316,7 +348,7 @@ pub const GATHER_INTEGRATE: Kernel = Kernel {
     workgroup: [8, 8, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 65584], [66779, 139049]],
+    parts: &[[0, 65828], [67023, 130819]],
     module: 3,
     bindings: &[
         Binding::new(0, Source::Graph("gi.params"), Bind::Uniform),
@@ -341,7 +373,7 @@ pub const REFLECTION_TRACE: Kernel = Kernel {
     workgroup: [8, 8, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 65584], [66779, 139049]],
+    parts: &[[0, 65828], [67023, 130819]],
     module: 3,
     bindings: &[
         Binding::new(0, Source::Graph("gi.params"), Bind::Uniform),
@@ -377,7 +409,7 @@ pub const REFLECTION_RESOLVE: Kernel = Kernel {
     workgroup: [8, 8, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 65584], [66779, 139049]],
+    parts: &[[0, 65828], [67023, 130819]],
     module: 3,
     bindings: &[
         Binding::new(200, Source::GraphOfView("gi.view"), Bind::Uniform),
@@ -398,7 +430,7 @@ pub const GATHER_HISTORY: Kernel = Kernel {
     workgroup: [8, 8, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 65584], [66779, 139049]],
+    parts: &[[0, 65828], [67023, 130819]],
     module: 3,
     bindings: &[
         Binding::new(8, Source::Graph("gi.counters"), Bind::StorageReadWrite),
@@ -425,7 +457,7 @@ pub const DIFFUSE_BILATERAL: Kernel = Kernel {
     workgroup: [8, 8, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 65584], [66779, 139049]],
+    parts: &[[0, 65828], [67023, 130819]],
     module: 3,
     bindings: &[
         Binding::new(200, Source::GraphOfView("gi.view"), Bind::Uniform),
@@ -444,7 +476,7 @@ pub const REFLECTION_BILATERAL: Kernel = Kernel {
     workgroup: [8, 8, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 65584], [66779, 139049]],
+    parts: &[[0, 65828], [67023, 130819]],
     module: 3,
     bindings: &[
         Binding::new(200, Source::GraphOfView("gi.view"), Bind::Uniform),
@@ -463,7 +495,7 @@ pub const SCREEN_PROBE_ADAPTIVE: Kernel = Kernel {
     workgroup: [8, 8, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 65584], [66779, 139049]],
+    parts: &[[0, 65828], [67023, 130819]],
     module: 3,
     bindings: &[
         Binding::new(200, Source::GraphOfView("gi.view"), Bind::Uniform),
@@ -475,12 +507,12 @@ pub const SCREEN_PROBE_ADAPTIVE: Kernel = Kernel {
 };
 
 /// Every kernel above, in the order the recorded frames first ran them.
-pub const KERNELS: &[Kernel] = &[LIGHT_GRID, VOXEL_SURFACE, VOXEL_LIGHT, PROBE_TRACE, PROBE_PUBLISH, COLOR_COPY, COLOR_DOWN_0, COLOR_DOWN_1, COLOR_DOWN_2, COLOR_DOWN_3, COLOR_DOWN_4, SCREEN_PROBE_PLACE, SCREEN_PROBE_TRACE, SCREEN_PROBE_FILTER, GATHER_INTEGRATE, REFLECTION_TRACE, REFLECTION_RESOLVE, GATHER_HISTORY, DIFFUSE_BILATERAL, REFLECTION_BILATERAL, SCREEN_PROBE_ADAPTIVE];
+pub const KERNELS: &[Kernel] = &[LIGHT_GRID, VOXEL_SURFACE, VOXEL_LIGHT, PROBE_TRACE, PROBE_PUBLISH, COLOR_COPY, COLOR_DOWN_0, COLOR_DOWN_1, COLOR_DOWN_2, COLOR_DOWN_3, COLOR_DOWN_4, SCREEN_PROBE_PLACE, SCREEN_PROBE_TRACE, SCREEN_PROBE_FILTER_FIRST, SCREEN_PROBE_FILTER_AGAIN, SCREEN_PROBE_FILTER, GATHER_INTEGRATE, REFLECTION_TRACE, REFLECTION_RESOLVE, GATHER_HISTORY, DIFFUSE_BILATERAL, REFLECTION_BILATERAL, SCREEN_PROBE_ADAPTIVE];
 
 /// The kernels the fullest recorded frame of one camera ran (quality high), by their place in [`KERNELS`], a list a compute pass.
 pub const ORDER: &[&[u8]] = &[
     &[0, 1, 2, 3, 4],
-    &[11, 20, 12, 13, 14, 15, 16, 17, 18, 19],
+    &[11, 22, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21],
     &[5, 6, 7, 8, 9, 10],
 ];
 
@@ -530,7 +562,7 @@ pub const TIERS: &[Tier] = &[
             Buffer { name: "gi.solid_angles", of_view: false, lifetime: Lifetime::Persistent, base: 256, each: 0, tile: 0, start: START_SOLID_ANGLES, data: &[] },
             Buffer { name: "gi.view", of_view: true, lifetime: Lifetime::Persistent, base: 448, each: 0, tile: 0, start: &[], data: &[] },
             Buffer { name: "gi.records", of_view: true, lifetime: Lifetime::Persistent, base: 0, each: 32, tile: 16, start: &[], data: &[] },
-            Buffer { name: "gi.maps", of_view: true, lifetime: Lifetime::Persistent, base: 0, each: 1776, tile: 16, start: &[], data: &[] },
+            Buffer { name: "gi.maps", of_view: true, lifetime: Lifetime::Persistent, base: 0, each: 1712, tile: 16, start: &[], data: &[] },
             Buffer { name: "gi.adaptive", of_view: true, lifetime: Lifetime::Persistent, base: 4, each: 16, tile: 16, start: &[], data: &[] },
             Buffer { name: "gi.color_history_levels", of_view: true, lifetime: Lifetime::Persistent, base: 1536, each: 0, tile: 0, start: &[], data: &[] },
         ],
@@ -568,7 +600,7 @@ pub const TIERS: &[Tier] = &[
             Buffer { name: "gi.solid_angles", of_view: false, lifetime: Lifetime::Persistent, base: 256, each: 0, tile: 0, start: START_SOLID_ANGLES, data: &[] },
             Buffer { name: "gi.view", of_view: true, lifetime: Lifetime::Persistent, base: 448, each: 0, tile: 0, start: &[], data: &[] },
             Buffer { name: "gi.records", of_view: true, lifetime: Lifetime::Persistent, base: 0, each: 48, tile: 16, start: &[], data: &[] },
-            Buffer { name: "gi.maps", of_view: true, lifetime: Lifetime::Persistent, base: 0, each: 2664, tile: 16, start: &[], data: &[] },
+            Buffer { name: "gi.maps", of_view: true, lifetime: Lifetime::Persistent, base: 0, each: 2568, tile: 16, start: &[], data: &[] },
             Buffer { name: "gi.adaptive", of_view: true, lifetime: Lifetime::Persistent, base: 4, each: 16, tile: 16, start: &[], data: &[] },
             Buffer { name: "gi.color_history_levels", of_view: true, lifetime: Lifetime::Persistent, base: 1536, each: 0, tile: 0, start: &[], data: &[] },
         ],
@@ -721,7 +753,6 @@ pub mod layout {
         pub const REFLECTION_DISTANCE: u32 = 84;
         pub const DEBUG_MODE: u32 = 85;
         pub const PARITY: u32 = 86;
-        pub const GUIDE: u32 = 87;
         pub const EXPOSURE_RATIO: u32 = 88;
         pub const HISTORY_FRAMES: u32 = 89;
         pub const COLOR_MIPS: u32 = 90;
@@ -771,17 +802,9 @@ pub mod layout {
     }
     pub const GI_VIEW_GROUP: u32 = 2;
     pub mod probe_state {
-        pub const WORDS: u32 = 12;
+        pub const WORDS: u32 = 4;
         pub const POSITION: u32 = 0;
         pub const DEPTH: u32 = 3;
-        pub const NOW: u32 = 4;
-        pub const MEMORY: u32 = 5;
-        pub const SMOOTH_NOW: u32 = 6;
-        pub const SMOOTH_MEMORY: u32 = 7;
-        pub const CHANGE: u32 = 8;
-        pub const KNOWN: u32 = 9;
-        pub const LIGHT: u32 = 10;
-        pub const SHOWN: u32 = 11;
     }
     pub const RAW_WORDS: u32 = 128;
     pub const SCREEN_PROBE_IRRADIANCE_SIZE: u32 = 8;
@@ -878,12 +901,12 @@ pub mod layout {
     pub const GI_BILATERAL_DEVIATION: f32 = 0.5;
     pub const GI_BILATERAL_FRAMES: u32 = 4;
     pub const GI_HISTORY_DEPTH_TOLERANCE: f32 = 0.05;
-    pub const GI_HISTORY_FRAMES: u32 = 32;
+    pub const GI_HISTORY_FRAMES: u32 = 10;
     pub const GI_REFERENCE_FRAMES: u32 = 256;
+    pub const GI_REFLECTION_FRAMES: u32 = 32;
     pub const GI_WORLD_PROBE_SAMPLE: f32 = 0.1;
     pub const GI_ADAPTIVE_THRESHOLD: f32 = 0.3;
     pub const GI_PLANE_TOLERANCE: f32 = 0.05;
-    pub const GI_RAY_GUIDE: f32 = 0.75;
     pub const GI_RAY_TEXELS: u32 = 64;
     pub const GI_DISPATCH_FOLD: u32 = 32768;
 }

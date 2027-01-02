@@ -21,6 +21,8 @@ pub enum Step {
     Place,
     Adaptive,
     Trace,
+    FilterFirst,
+    FilterAgain,
     Filter,
     Integrate,
     Reflect,
@@ -35,6 +37,8 @@ impl Step {
         Step::Place,
         Step::Adaptive,
         Step::Trace,
+        Step::FilterFirst,
+        Step::FilterAgain,
         Step::Filter,
         Step::Integrate,
         Step::Reflect,
@@ -105,7 +109,7 @@ impl Turn {
             _ if !runs => [0; 2],
             Step::Place => over(probes.grid),
             Step::Adaptive => over(probes.grid.map(|side| 2 * side)),
-            Step::Trace | Step::Filter => {
+            Step::Trace | Step::FilterFirst | Step::FilterAgain | Step::Filter => {
                 [probes.count().min(layout::GI_DISPATCH_FOLD), probes.count().div_ceil(layout::GI_DISPATCH_FOLD)]
             }
             _ => over(size),
@@ -135,7 +139,6 @@ impl Turn {
             (gi_view::PROBE_TRACE_DISTANCE, gather.trace_distance.to_bits()),
             (gi_view::MAX_ROUGHNESS, traced.map_or(UNTRACED_ROUGHNESS, |rays| rays.roughness_most).to_bits()),
             (gi_view::REFLECTION_DISTANCE, traced.map_or(0.0, |rays| rays.distance).to_bits()),
-            (gi_view::GUIDE, layout::GI_RAY_GUIDE.to_bits()),
             // (no exposure is in the colour that is kept)
             (gi_view::EXPOSURE_RATIO, 1.0f32.to_bits()),
             (gi_view::HISTORY_FRAMES, (layout::GI_HISTORY_FRAMES as f32).to_bits()),

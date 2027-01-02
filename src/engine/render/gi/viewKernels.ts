@@ -6,7 +6,7 @@
  * Internal: not public API.
  *
  * A view's frame, in order (`create.ts`' `encodeView`): `screenProbePlace`, `screenProbeAdaptive` (adaptive only),
- * `screenProbeTrace`, `screenProbeFilter`, `gatherIntegrate`, `reflectionTrace` and `reflectionResolve` (traced
+ * `screenProbeTrace`, the filter's three passes (`screenProbeFilterFirst`, `screenProbeFilterAgain`, `screenProbeFilter`), `gatherIntegrate`, `reflectionTrace` and `reflectionResolve` (traced
  * reflections only), `gatherHistory`, `diffuseBilateral` (only while the view's history is new, ADR 0821 gap 14),
  * `reflectionBilateral` (traced reflections only), and a debug view's entry while one is shown. At `low` only
  * `giDebugWorld` runs.
@@ -18,7 +18,6 @@ import { GI_DEBUG_WGSL } from "./debugKernel";
 import { GATHER_RULES, GATHER_WGSL } from "./gather";
 import { GATHER_HISTORY_RULES, GATHER_HISTORY_WGSL } from "./gatherHistory";
 import { PROBE_FILTER_RULES, PROBE_FILTER_WGSL } from "./probeFilter";
-import { PROBE_MEMORY_RULES } from "./probeMemory";
 import { PROBE_RAY_RULES, PROBE_RAYS_WGSL } from "./probeRayMath";
 import { PROBE_TRACE_RULES, PROBE_TRACE_WGSL, SCREEN_TRACE_WGSL, WORLD_PROBE_RADIANCE_WGSL } from "./probeTrace";
 import { REFLECTION_BILATERAL_WGSL, REFLECTION_DENOISE_RULES, REFLECTION_DENOISE_WGSL } from "./reflectionDenoise";
@@ -32,6 +31,8 @@ export const GI_VIEW_ENTRY = [
   "screenProbePlace",
   "screenProbeAdaptive",
   "screenProbeTrace",
+  "screenProbeFilterFirst",
+  "screenProbeFilterAgain",
   "screenProbeFilter",
   "gatherIntegrate",
   "reflectionTrace",
@@ -59,6 +60,8 @@ export const GI_VIEW_ENTRY_BINDINGS: Readonly<Record<GiViewEntry, GiViewEntryBin
   screenProbePlace: { group0: [], traces: false, view: [V.VIEW, V.RECORDS, V.ADAPTIVE, V.DEPTH, V.NORMALS] },
   screenProbeAdaptive: { group0: [], traces: false, view: [V.VIEW, V.RECORDS, V.ADAPTIVE, V.DEPTH, V.NORMALS] },
   screenProbeTrace: { group0: TRACING, traces: true, view: [V.VIEW, V.RECORDS, V.PROBE_MAPS, V.DEPTH, V.SCENE_COLOR] },
+  screenProbeFilterFirst: { group0: [], traces: false, view: [V.VIEW, V.RECORDS, V.PROBE_MAPS] },
+  screenProbeFilterAgain: { group0: [], traces: false, view: [V.VIEW, V.RECORDS, V.PROBE_MAPS] },
   screenProbeFilter: { group0: [W.SOLID_ANGLES], traces: false, view: [V.VIEW, V.RECORDS, V.PROBE_MAPS] },
   gatherIntegrate: {
     group0: [W.PARAMS, W.PROBES, W.STAMPS],
@@ -128,7 +131,6 @@ export function giViewKernelWgsl(): string {
     DECLARATIONS,
     SCREEN_PROBE_RULES.text("wgsl"),
     PROBE_RAY_RULES.text("wgsl"),
-    PROBE_MEMORY_RULES.text("wgsl"),
     PROBE_TRACE_RULES.text("wgsl"),
     PROBE_FILTER_RULES.text("wgsl"),
     GATHER_RULES.text("wgsl"),

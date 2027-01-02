@@ -16,6 +16,8 @@
  *   Purpose Unequal Probability Sampling Plan", Biometrika 1982; Efraimidis and Spirakis 2006 for the weighted form),
  *   the same rule 0783's `samplingMath.ts` uses, written here because `render/gi/` may not import
  *   `render/manyLights/` (the guard in `engine/tests/domainImports.test.ts`).
+ * - **Points spread over frames** (`giSpread`; Roberts 2018, "The Unreasonable Effectiveness of Quasirandom
+ *   Sequences"): where a probe stands in its cell and a ray in its texel, so that a history of ten frames covers both.
  * - **Toroidal addresses** (`giWrap`) and the faces' normals (`giFaceNormal`, ±X, ±Y, ±Z as `layout.ts`' slabs).
  * - **Cookies** (`giCookieVoxelLookup`, ADR 0785 §2.4, T23): a light's cookie at a lit voxel, read where the forward
  *   path reads it (`lights/cookieRows.ts`' `mycoCookieLookup`) at the mip whose texel matches the voxel's footprint on the
@@ -183,6 +185,15 @@ FN(KF, giHash, KU x) {
   VAR(KU, state) = x * 747796405u + 2891336453u;
   VAR(KU, word) = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
   return KF((word >> 22u) ^ word) / 4294967296.0;
+}
+
+// A point of the unit square for each frame, of a series of its own for each key: a start by chance, then steps (Roberts'
+// R2, the plastic number's powers) that cover the square evenly in however many frames follow.
+FN(KV2, giSpread, KU key, KU frame) {
+  VAR(KF, step) = KF(frame & 1023u);
+  VAR(KF, x) = giHash(key * 2u) + step * 0.7548776662;
+  VAR(KF, y) = giHash(key * 2u + 1u) + step * 0.5698402910;
+  return KV2(x - floor(x), y - floor(y));
 }
 
 // A weighted reservoir of one: whether candidate weight w replaces the pick, given the sum so far (w included) and u in [0, 1).

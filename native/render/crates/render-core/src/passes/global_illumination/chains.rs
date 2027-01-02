@@ -131,6 +131,8 @@ pub static OF_VIEW: [PassSpec<'static>; STEPS] = specs![
     SCREEN_PROBE_PLACE = 16,
     SCREEN_PROBE_ADAPTIVE = 17,
     SCREEN_PROBE_TRACE = 18,
+    SCREEN_PROBE_FILTER_FIRST = 26,
+    SCREEN_PROBE_FILTER_AGAIN = 27,
     SCREEN_PROBE_FILTER = 19,
     GATHER_INTEGRATE = 20,
     REFLECTION_TRACE = 21,
@@ -291,7 +293,7 @@ pub fn defer(kernels: &[PassSpec<'_>], pipelines: &mut Pipelines) {
 
 /// The links of `repeats`, whose kernels are `kernels` of a chain over and over: those with something to do, into `out`.
 pub fn links<'a>(repeats: &[Repeat], kernels: usize, out: &'a mut [Link<'static>; RUNS]) -> &'a [Link<'static>] {
-    static ONE: [[u8; 1]; STEPS] = [[0], [1], [2], [3], [4], [5], [6], [7], [8], [9]];
+    static ONE: [[u8; 1]; STEPS] = [[0], [1], [2], [3], [4], [5], [6], [7], [8], [9], [10], [11]];
     let mut count = 0;
     for (at, _) in repeats.iter().enumerate().filter(|(_, repeat)| !repeat.size.contains(&0)) {
         out[count] = Link { kernels: &ONE[at % kernels], repeat: at as u16 };

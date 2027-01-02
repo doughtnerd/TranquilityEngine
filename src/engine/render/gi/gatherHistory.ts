@@ -6,20 +6,19 @@
  * `previousClip`'s w, against the depth kept in the history's alpha): each of the four pixels the position falls between
  * is tested and left out on its own, since a depth interpolated across an edge is neither surface's.
  *
- * The blend is a running mean up to `GI_HISTORY_FRAMES` (reference mode: 256), in which a frame counts for what it knows:
- * the diffuse for the share of the light the probes' rays have told (`probeMemory.ts`; `GI_WORLD_PROBE_SAMPLE` where no
- * screen probe stood for the pixel: beside an edge, where the jittered probes miss a surface on some frames, the world
- * probes' coarser light stands in, and the frames that had a probe carry it), a traced reflection for how well its rays
- * covered the pixel's lobe (`reflectionDenoise.ts`' coverage: the ratio estimator's sum, over frames as over pixels).
+ * The blend is a running mean up to `GI_HISTORY_FRAMES` (reference mode: 256), Lumen's (`MaxFramesAccumulated`); a traced
+ * reflection's up to `GI_REFLECTION_FRAMES`, in which a frame counts for how well its rays covered the pixel's lobe
+ * (`reflectionDenoise.ts`' coverage: the ratio estimator's sum, over frames as over pixels). A frame on which no screen
+ * probe stood for the pixel counts for `GI_WORLD_PROBE_SAMPLE`: beside an edge, where the jittered probes miss a surface
+ * on some frames, the world probes' coarser light stands in, and the frames that had a probe carry it.
  *
- * **Following a light that changed** (K114). The gather's history is not clamped to its neighbourhood: neighbouring
- * pixels share four probes, so on a frame those are wrong their pixels agree on it, and a clamp makes the error the
- * history (Lumen's "can't use neighborhood clamp" either, Wright, Narkowicz and Kelly 2022 p. 166; theirs follows a change
- * no faster than its ten frames). The probes know: `giLightChange` compares each direction's new rays with its
- * own memory, and a change of the light there shortens the history of the pixels around, of both lights, to none at once
- * for a light switched off (`giHistoryFrames`).
+ * **The gather's history is not clamped to its neighbourhood**, and nothing else looks for a light that changed:
+ * neighbouring pixels share four probes, so on a frame those are wrong their pixels agree on it, and a clamp makes the
+ * error the history (Lumen's "can't use neighborhood clamp" either, Wright, Narkowicz and Kelly 2022 p. 166). A lamp
+ * switched on or off is followed evenly, within the frames the mean holds. Lumen's faster mean where the rays hit
+ * something fast is not built (ADR 0821).
  *
- * A traced reflection also shows what lights no probe much (a small lamp, something moving), so it is clamped too, to
+ * A traced reflection is clamped, to
  * its rays' mean over 13 of the 5 × 5 pixels around (every other one, on the pixel's own surface; each counted by its
  * coverage), as far as the frame's rays cover the pixel's own lobe (`giReflectionReach`): three deviations of those
  * pixels, and what the reflection's own noise explains, kept with the history (`giNoiseStep`). What lies past that
@@ -40,8 +39,9 @@
 import { MIRROR_IMAGE } from "../mirrorImage";
 import { fl, shaderSource, type ShaderSource } from "../shaderSource/shaderSource";
 
-/** Frames the temporal filter averages at most, and in reference mode. */
-export const GI_HISTORY_FRAMES = 32;
+/** Frames the temporal filter averages at most: of the gather's light, of a traced reflection, and in reference mode. */
+export const GI_HISTORY_FRAMES = 10;
+export const GI_REFLECTION_FRAMES = 32;
 export const GI_REFERENCE_FRAMES = 256;
 /** The depth gap, as a share of the depth, past which history is rejected. */
 export const GI_HISTORY_DEPTH_TOLERANCE = 0.05;
@@ -57,11 +57,6 @@ CONST(KF, GI_WORLD_PROBE_SAMPLE) = ${fl(GI_WORLD_PROBE_SAMPLE)};
 // pixel's in last frame's view.
 FN(KB, giHistoryStands, KF expected, KF kept) {
   return kept > 0.0 && abs(expected - kept) <= max(expected, 1e-4) * GI_HISTORY_DEPTH_TOLERANCE;
-}
-
-// The frames a history counts for where the light changed by change (0 to 1) this frame: all, to none.
-FN(KF, giHistoryFrames, KF frames, KF maxFrames, KF change) {
-  return min(frames, maxFrames * (1.0 - change));
 }
 
 // History's share of the blend: a running mean of frames (at most maxFrames), this frame counting for counts of one.
@@ -292,10 +287,9 @@ fn giKeepLight(px: vec2i, depth: f32) -> GiKept {
     history = giHistoryAt(prev, c.w);
   }
   let maxFrames = select(view.historyFrames, ${GI_REFERENCE_FRAMES}.0, reference);
-  let change = select(specular.a, 0.0, reference);
-  let counts = select(diffuse.a, 1.0, reference && diffuse.a > GI_WORLD_PROBE_SAMPLE);
-  let diffuseFrames = giHistoryFrames(history.state.x, maxFrames, change);
-  let specularFrames = giHistoryFrames(history.specular.a, maxFrames, change);
+  let counts = diffuse.a;
+  let diffuseFrames = min(history.state.x, maxFrames);
+  let specularFrames = min(history.specular.a, maxFrames);
   var out: GiKept;
   out.stands = history.stands;
   out.age = min(history.state.z + 1.0, maxFrames);
@@ -316,7 +310,7 @@ fn giKeepLight(px: vec2i, depth: f32) -> GiKept {
   if (history.stands && hit.x > 0.0) {
     reflected = giReflectedBefore(px, depth, world, prev, c.w, hit.x, reflected);
   }
-  let r = giBlendReflection(px, depth, resolved.rgb, hit.y, reflected, specularFrames, history.state.y, maxFrames, !reference);
+  let r = giBlendReflection(px, depth, resolved.rgb, hit.y, reflected, history.specular.a, history.state.y, select(${GI_REFLECTION_FRAMES}.0, maxFrames, reference), !reference);
   out.specular = vec4f(r.light, r.frames);
   out.noise = r.noise;
   return out;

@@ -1,6 +1,6 @@
 // ADR 0784 §6 (T33–T38): the screen gather's rules, run as JavaScript (the same KSL compiles into the view kernels,
-// naga-validated, and to GLSL): probe placement's jitter and plane weight, the adaptive test, ray guiding's chances and
-// stratified pick, the screen trace's depth test, the probe filter's angle weight, rough specular's blend and the
+// naga-validated, and to GLSL): probe placement's jitter and plane weight, the adaptive test, which directions get
+// rays and how many, the screen trace's depth test, the probe filter's angle weight, rough specular's blend and the
 // temporal filter's history weight.
 import { describe, expect, it } from "vitest";
 import { shaderSource } from "../shaderSource/shaderSource";
@@ -9,44 +9,34 @@ import { GATHER_HISTORY_RULES, GI_HISTORY_DEPTH_TOLERANCE, GI_WORLD_PROBE_SAMPLE
 import { PROBE_OCT_SIZE } from "./layout";
 import { octBorderSource, octEncode, octTexelDirection, octTexelSolidAngle, projectOctToL1 } from "./octahedral";
 import { GI_FILTER_ANGLE, PROBE_FILTER_RULES } from "./probeFilter";
-import { PROBE_MEMORY_RULES } from "./probeMemory";
 import { GI_RAY_TEXELS, PROBE_RAY_RULES } from "./probeRayMath";
 import { PROBE_TRACE_RULES } from "./probeTrace";
 import { GI_ADAPTIVE_THRESHOLD, GI_PLANE_TOLERANCE, SCREEN_PROBE_RULES } from "./screenProbes";
 import { SCREEN_PROBE_IRRADIANCE_SIZE } from "./viewLayout";
 import { GI_WORLD_RULES } from "./worldRules";
 
-const ALL = shaderSource(GI_WORLD_RULES, SCREEN_PROBE_RULES, PROBE_RAY_RULES, PROBE_TRACE_RULES, PROBE_MEMORY_RULES, PROBE_FILTER_RULES, GATHER_RULES, GATHER_HISTORY_RULES);
+const ALL = shaderSource(GI_WORLD_RULES, SCREEN_PROBE_RULES, PROBE_RAY_RULES, PROBE_TRACE_RULES, PROBE_FILTER_RULES, GATHER_RULES, GATHER_HISTORY_RULES);
 const rules = ALL.js();
 const f = <T extends (...a: never[]) => unknown>(name: string) => rules.fn(name) as unknown as T;
 const jitter = f<(cell: number, frame: number, pixels: number) => number[]>("giProbeJitter");
 const plane = f<(p: number[], n: number[], q: number[], depth: number) => number>("giPlaneWeight");
 const needsAdaptive = f<(sum: number) => boolean>("giNeedsAdaptive");
-const pdf = f<(importance: number, sum: number, facing: boolean, count: number, guide: number) => number>("giRayPdf");
-const importance = f<(cosine: number, luminance: number, solidAngle: number) => number>("giRayImportance");
+const rayShare = f<(cosine: number, solidAngle: number) => number>("giRayShare");
+const rayWorth = f<(share: number) => boolean>("giRayWorth");
+const raysOfTexel = f<(worth: boolean, before: number, brighter: number, asked: number, rays: number) => number>("giRaysOfTexel");
+const rayPlace = f<(k: number, count: number, u: number[]) => number[]>("giRayPlace");
+const spread = f<(key: number, frame: number) => number[]>("giSpread");
 const facing = f<(cosine: number) => boolean>("giRayFacing");
-const stratum = f<(r: number, n: number, u: number) => number>("giRayStratum");
-const pick = f<(cdf: number[], x: number) => number>("giRayPick");
 const screenHit = f<(ray: number, scene: number, thickness: number) => number>("giScreenHit");
 const thickness = f<(step: number, depth: number) => number>("giScreenThickness");
 const fieldStartLift = f<(voxel: number, cosine: number, resume: number) => number>("giFieldStartLift");
+const ownWeight = f<(told: boolean) => number>("giFilterOwnWeight");
 const angleWeight = f<(cos: number) => number>("giFilterAngleWeight");
 const irradianceLookup = f<(oct: number[], size: number) => number[]>("giIrradianceLookup");
 const roughBlend = f<(roughness: number, max: number) => number>("giRoughSpecularBlend");
 const gatherJitter = f<(pixel: number, frame: number, pixels: number) => number[]>("giGatherJitter");
 const historyStands = f<(expected: number, kept: number) => boolean>("giHistoryStands");
 const historyWeight = f<(frames: number, max: number, counts: number) => number>("giHistoryWeight");
-const historyFrames = f<(frames: number, max: number, change: number) => number>("giHistoryFrames");
-const texelMemory = f<(rays: number, change: number, borrowed: boolean) => number>("giTexelMemory");
-const texelShare = f<(memory: number, rays: number) => number>("giTexelShare");
-const guideLuminance = f<(own: number, around: number) => number>("giGuideLuminance");
-const dither = f<(c: number[], u: number) => number[]>("giDitherRadiance");
-const packRadiance = f<(c: number[]) => number>("giPackRadiance");
-const unpackRadiance = f<(word: number) => number[]>("giUnpackRadiance");
-const lightChange = f<(now: number, memory: number, squares: number[], probes: number, smoothed: boolean) => number>("giLightChange");
-const lightDrift = f<(now: number, shown: number, squares: number[], probes: number, maxFrames: number) => number>("giLightDrift");
-const pictureChange = f<(change: number, drift: number, maxFrames: number) => number>("giPictureChange");
-const shownLight = f<(shown: number, light: number, change: number, maxFrames: number) => number>("giShownLight");
 const adaptiveShare = f<(offset: number[], cell: number) => number>("giAdaptiveShare");
 
 describe("the screen gather's rules (ADR 0784 §6)", () => {
@@ -76,36 +66,35 @@ describe("the screen gather's rules (ADR 0784 §6)", () => {
     expect(needsAdaptive(1)).toBe(false);
   });
 
-  it("gives every facing texel a chance, none below the horizon, and more to the bright ones once guided (T34)", () => {
-    const cos = Array.from({ length: GI_RAY_TEXELS }, (_, i) => Math.cos((i / GI_RAY_TEXELS) * Math.PI));
-    const lum = cos.map((_, i) => (i === 5 ? 100 : 1)); // a sign in texel 5
-    const imp = cos.map((c, i) => importance(c, lum[i]!, 0.2));
-    const sum = imp.reduce((a, b) => a + b, 0);
-    const faces = cos.map((c) => facing(c));
-    const count = faces.filter(Boolean).length;
-    const chances = cos.map((_, i) => pdf(imp[i]!, sum, faces[i]!, count, 0.75));
-    expect(chances.reduce((a, b) => a + b, 0)).toBeCloseTo(1, 6);
-    for (let i = 0; i < GI_RAY_TEXELS; i++) {
-      if (faces[i]) expect(chances[i]).toBeGreaterThan(0);
-      else expect(chances[i]).toBe(0);
+  it("asks every direction that can light a surface, whatever was last seen there, and the brightest four times over (T34)", () => {
+    // The map's own texels about a wall's normal; last frame's light, all of it in two of them.
+    const shares = Array.from({ length: GI_RAY_TEXELS }, (_, t) => rayShare(octTexelDirection(t % 8, t >> 3, 8, [0, 0, 0])[2]!, octTexelSolidAngle(t % 8, t >> 3, 8)));
+    expect(Math.abs(shares.reduce((a, b) => a + b, 0) / Math.PI - 1)).toBeLessThan(0.05);
+    const worth = shares.map((share) => rayWorth(share)), asked = worth.filter(Boolean).length;
+    const ahead = (of: number[], t: number) => of.filter((v, i) => v > of[t]! || (v === of[t] && i < t)).length;
+    for (const rays of [16, 32, 64]) {
+      const light = shares.map((share, t) => share * (t === 27 || t === 30 ? 50 : 0)), took = worth.map((w, t) => w && ahead(shares, t) < rays);
+      const of = shares.map((_, t) => raysOfTexel(worth[t]!, ahead(shares, t), light.filter((v, i) => took[i] && (v > light[t]! || (v === light[t] && i < t))).length, asked, rays));
+      const spare = Math.floor(Math.max(rays - asked, 0) / 3);
+      expect(of.reduce((a, b) => a + b, 0)).toBe(Math.min(rays, asked) + spare * 3);
+      of.forEach((n, t) => expect(n > 0).toBe(took[t])); // dark ones too: a lamp may have come on there
+      expect(of.filter((n) => n === 4).length).toBe(spare);
+      if (spare > 1) expect([of[27], of[30]]).toEqual([4, 4]);
     }
-    expect(chances[5]).toBeGreaterThan(10 * chances[6]!);
-    // Without history: uniform over the facing texels.
-    const flat = cos.map((_, i) => pdf(0, 0, faces[i]!, count, 0.75));
-    expect(new Set(flat.filter((c) => c > 0)).size).toBe(1);
-    expect(importance(-0.5, 100, 0.2)).toBe(0);
+    expect(rayWorth(0)).toBe(false); // nothing for a direction below the horizon
+    expect(rayShare(-0.5, 0.2)).toBe(0);
   });
 
-  it("picks texels in proportion to their chance through stratified points of the CDF, never one without a chance (T34)", () => {
-    const chances = [0.5, 0, 0.25, 0.125, 0.125, ...Array(GI_RAY_TEXELS - 5).fill(0)];
-    let run = 0;
-    const cdf = chances.map((c) => (run += c));
-    const counts = new Array(GI_RAY_TEXELS).fill(0);
-    const n = 32;
-    for (let r = 0; r < n; r++) counts[pick(cdf, stratum(r, n, 0.37))]++;
-    expect(counts.slice(0, 5)).toEqual([16, 0, 8, 4, 4]);
-    expect(stratum(0, 32, 0)).toBe(0);
-    expect(stratum(31, 32, 0.999)).toBeLessThan(1);
+  it("puts four rays in the four quarters of a texel, and one anywhere in it, spread evenly over the frames (T34)", () => {
+    expect([0, 1, 2, 3].map((k) => rayPlace(k, 4, [0.5, 0.5]))).toEqual([[0.25, 0.25], [0.75, 0.25], [0.25, 0.75], [0.75, 0.75]]);
+    expect(rayPlace(0, 1, [0.3, 0.9])).toEqual([0.3, 0.9]);
+    // Ten frames' points, as many as the history holds, leave no gap of a third of either axis.
+    for (const key of [0, 5, 77777]) for (const axis of [0, 1]) {
+      const at = Array.from({ length: 10 }, (_, k) => spread(key, 1020 + k)[axis]!);
+      for (const v of at) expect(v >= 0 && v < 1).toBe(true);
+      const few = Array.from({ length: 10 }, (_, k) => spread(key, 100 + k)[axis]!).sort((a, b) => a - b);
+      expect(Math.max(...few.map((v, i) => (i ? v - few[i - 1]! : v + 1 - few[9]!)))).toBeLessThan(0.34);
+    }
   });
 
   it("calls a screen-trace step in front, a hit within the thickness, or occluded behind it (T35)", () => {
@@ -121,6 +110,9 @@ describe("the screen gather's rules (ADR 0784 §6)", () => {
     expect(angleWeight(Math.cos(GI_FILTER_ANGLE / 2))).toBeGreaterThan(0);
     expect(angleWeight(Math.cos(GI_FILTER_ANGLE))).toBeCloseTo(0, 6);
     expect(angleWeight(0)).toBe(0);
+    expect(ownWeight(true)).toBe(1);
+    expect(ownWeight(false)).toBeLessThan(0.01); // no ray went there: any neighbour's light says more
+    expect(ownWeight(false)).toBeGreaterThan(0);
   });
 
   it("reads a probe's irradiance map bilinearly, close to the integral of its 64 directions at every normal, where L1 SH spread a low sun round (T36–T37)", () => {
@@ -204,59 +196,6 @@ describe("the screen gather's rules (ADR 0784 §6)", () => {
     expect(settle(400, 0, 1, 0, 1)).toBeLessThan(0.1);
   });
 
-  it("keeps a texel as the mean of its rays, tries the directions around a lamp, and forgets with a change of the light (K114)", () => {
-    // Rays one at a time: every one counts the same until the memory is full.
-    let held = 0, mean = 0;
-    for (let k = 1; k <= 12; k++) {
-      mean += (k - mean) * texelShare(texelMemory(held, 0, false), 1);
-      held++;
-      expect(mean).toBeCloseTo((k + 1) / 2, 6);
-    }
-    expect(texelShare(texelMemory(16, 1, false), 1)).toBe(1); // the light changed: this frame's rays alone
-    expect(texelMemory(16, 0, true)).toBeLessThan(texelMemory(16, 0, false)); // another probe's
-    expect(guideLuminance(0, 12)).toBeGreaterThan(1); // all its rays missed the lamp beside it
-    expect(guideLuminance(12, 1)).toBe(12);
-    // A mean packed again each frame, moved by less than the packed word's step: dithered it follows, right on average.
-    for (const value of [0.3, 0.3021, 0.3043]) {
-      const words = Array.from({ length: 256 }, (_, k) => unpackRadiance(packRadiance(dither([value, value, value], (k + 0.5) / 256))));
-      for (const channel of [0, 1, 2]) expect(Math.abs(words.reduce((a, c) => a + c[channel]!, 0) / 256 / value - 1)).toBeLessThan(0.002);
-    }
-  });
-
-  it("finds a change of the light past the probes' own disagreement, and then drops the history (K114)", () => {
-    /** What nine probes' sums, each [found now, remembered], say. */
-    const say = <T>(probes: number[][], rule: (now: number, memory: number, squares: number[], probes: number) => T): T => {
-      const mean = (of: (now: number, memory: number) => number) => probes.reduce((a, p) => a + of(p[0]!, p[1]!), 0) / probes.length;
-      return rule(mean((n) => n), mean((_, m) => m), [mean((n, m) => (n - m) ** 2), mean((n, m) => (n - m) * m), mean((_, m) => m * m)], probes.length);
-    };
-    const change = (probes: number[][], smoothed = false) => say(probes, (a, b, c, d) => lightChange(a, b, c, d, smoothed)), drift = (probes: number[][]) => say(probes, (a, b, c, d) => lightDrift(a, b, c, d, 32));
-    const noise = [0.7, 1.3, 1, 1.2, 0.8, 1.25, 0.75, 1.1, 0.9];
-    expect(change(noise.map((n) => [n, 1]))).toBe(0); // no more than they disagree by
-    expect(change(noise.map((n) => [n * 0.2, 1]))).toBe(1); // the lamp went out
-    expect(change(noise.map((n) => [n * 3, 1]))).toBe(1); // and on
-    // Out beside some of the probes, whose light it was most of: the gaps differ widely, the share lost does not.
-    expect(change([5, 4, 3, 0.6, 0.5, 0.4, 0.4, 0.3, 0.3].map((m) => [m * 0.5, m]))).toBe(1);
-    expect(change([[0.2, 1]])).toBeGreaterThan(0.5); // alone: past a lone probe's noise
-    expect(change([[0.75, 1]])).toBe(0);
-    // A tenth less light shows in the smoothed sums only, whose noise is small.
-    const tenth = noise.map((n) => [1 + (n - 1) * 0.1 - 0.1, 1]);
-    expect(change(tenth)).toBe(0);
-    expect(change(tenth, true)).toBeGreaterThan(0.15);
-    // A fifth less light is no change past a frame's noise, but one between the light the probes hold, whose noise is
-    // small, and what the pixels show of it: the history is let go of but for ten frames (K143).
-    const held = noise.map((n) => 1 + (n - 1) * 0.1), less = held.map((n) => [n - 0.2, 1]);
-    expect(drift(less)).toBeCloseTo(1 - 10 / 32, 5);
-    expect(drift(held.map((n) => [n, 1]))).toBe(0);
-    expect(drift(held.map((n) => [n * 0.05, 1]))).toBeCloseTo(1 - 10 / 32, 5); // never fewer
-    expect(drift(noise.map((n) => [n - 0.2, 1]))).toBe(0); // where the probes disagree as widely, a mean is needed
-    expect(lightDrift(0, 0, [0, 0, 0], 1, 32)).toBe(0);
-    // What was found is faded to over two frames at least, so that it has no edge beside what only drifts.
-    expect([pictureChange(0, 0.5, 32), pictureChange(0.6, 0.5, 32), pictureChange(1, 0.5, 32), pictureChange(1, 0, 1)]).toEqual([0.5, 0.6, 30 / 32, 0]);
-    // What a history of 32 frames shows of a light that went from 1 to 0, and of one found to have changed.
-    expect([shownLight(-1, 1, 0, 32), shownLight(1, 0, 0, 32), shownLight(1, 0, 0.5, 32), shownLight(1, 0, 1, 32)]).toEqual([1, 31 / 32, 15 / 16, 0]);
-    expect([0, 0.5, 1].map((c) => historyFrames(32, 32, c))).toEqual([32, 16, 0]);
-  });
-
   it("hears the adaptive probes of the cells around a pixel's own, less with distance, none that those cells don't hold (K105)", () => {
     expect(adaptiveShare([0, 0], 8)).toBe(1);
     expect(adaptiveShare([4.5, 0], 8)).toBeCloseTo(0.5);
@@ -280,7 +219,7 @@ describe("the screen gather's rules (ADR 0784 §6)", () => {
   });
 
   it("translates to GLSL and WGSL", () => {
-    for (const r of [SCREEN_PROBE_RULES, PROBE_RAY_RULES, PROBE_TRACE_RULES, PROBE_MEMORY_RULES, PROBE_FILTER_RULES, GATHER_RULES, GATHER_HISTORY_RULES]) {
+    for (const r of [SCREEN_PROBE_RULES, PROBE_RAY_RULES, PROBE_TRACE_RULES, PROBE_FILTER_RULES, GATHER_RULES, GATHER_HISTORY_RULES]) {
       expect(r.text("glsl").length).toBeGreaterThan(0);
       expect(r.text("wgsl").length).toBeGreaterThan(0);
     }

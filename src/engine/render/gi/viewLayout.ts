@@ -12,11 +12,10 @@
  *
  * Buffers:
  * - `records`: two halves (this frame's and last frame's, by `PARITY`) of `probes × SCREEN_PROBE.WORDS` words.
- * - `probeMaps`: per probe and half, 64 texels of two words (radiance as `giPackRadiance`, the running mean of its rays;
- *   and `pack2x16float(hit distance, source + 8 × the rays that mean holds)`); then one filtered map (64 radiance words a probe, this frame's); then each probe's irradiance
+ * - `probeMaps`: per probe and half, 64 texels of two words (radiance as `giPackRadiance`, and
+ *   `pack2x16float(hit distance, source)`, the source 0 where no ray went to the texel; the filter's passes write over both halves' radiance); then one filtered map (64 radiance words a probe, this frame's); then each probe's irradiance
  *   map (`SCREEN_PROBE_IRRADIANCE_WORDS` words, `giPackRadiance`, from the filtered map); then per probe and half
- *   `PROBE_STATE` (floats: its world position and view depth, the sums a change of the light is found in, and the filter's
- *   answer).
+ *   `PROBE_STATE` (floats: its world position and view depth).
  * - `adaptive`: word 0 the adaptive probes placed this frame (atomic), then one word per 8 × 8 cell: its adaptive
  *   probe's index, or `GI_NONE`.
  */
@@ -41,14 +40,8 @@ export const SCREEN_PROBE_IRRADIANCE_WORDS = (SCREEN_PROBE_IRRADIANCE_SIZE + 2) 
 /** Words a probe's raw map holds (radiance and hit, a texel). */
 export const RAW_WORDS = SCREEN_PROBE_TEXELS * 2;
 
-/**
- * A probe's own words, a half (`probeMemory.ts`), f32 but the change: its world position (3) and view depth; the light this frame's
- * rays found over the texels that remembered some, and what those remembered; the same two smoothed over frames; its
- * light, and what the pixels' histories show of it, under 0 for nothing yet (the trace writes these); how far the light
- * changed around it (`pack2x16unorm`: for the texels' memory, for the pixels' histories) and how much of its light rays
- * have told (0–1) (the filter writes these: words apart, as its neighbours read the others at the same time).
- */
-export const PROBE_STATE = { WORDS: 12, POSITION: 0, DEPTH: 3, NOW: 4, MEMORY: 5, SMOOTH_NOW: 6, SMOOTH_MEMORY: 7, CHANGE: 8, KNOWN: 9, LIGHT: 10, SHOWN: 11 } as const;
+/** A probe's own words, a half, f32: its world position (3) and view depth. */
+export const PROBE_STATE = { WORDS: 4, POSITION: 0, DEPTH: 3 } as const;
 
 /** Pixels of an adaptive probe's cell (half the grid's). */
 export const ADAPTIVE_PIXELS = SCREEN_PROBE_PIXELS / 2;
@@ -99,12 +92,10 @@ export const GI_VIEW = {
   SCREEN_STEPS: 81,
   PROBE_TRACE_DISTANCE: 82,
   MAX_ROUGHNESS: 83,
-  /** Reflection rays' field reach (m), the debug view (`GI_DEBUG_MODE`, u32), which half is this frame's (u32), and the
-   * guide's share of a ray's choice (0: uniform). */
+  /** Reflection rays' field reach (m), the debug view (`GI_DEBUG_MODE`, u32), which half is this frame's (u32). */
   REFLECTION_DISTANCE: 84,
   DEBUG_MODE: 85,
   PARITY: 86,
-  GUIDE: 87,
   /** Exposure this frame over last frame's (scene colour history is last frame's pre-exposed colour). */
   EXPOSURE_RATIO: 88,
   /** Frames the temporal filter averages at most (its slowest blend is `1 / HISTORY_FRAMES`). */
@@ -210,7 +201,7 @@ struct GiViewParams {
   reflectionDistance: f32,
   debugMode: u32,
   parity: u32,
-  guide: f32,
+  pad: u32,
   exposureRatio: f32,
   historyFrames: f32,
   colorMips: f32,
@@ -233,14 +224,6 @@ const GI_SOURCE_SCREEN: u32 = ${GI_SOURCE.SCREEN}u;
 const GI_SOURCE_FIELD: u32 = ${GI_SOURCE.FIELD}u;
 const GI_SOURCE_WORLD_PROBE: u32 = ${GI_SOURCE.WORLD_PROBE}u;
 const GI_SOURCE_SKY: u32 = ${GI_SOURCE.SKY}u;
-const GI_STATE_NOW: u32 = ${PROBE_STATE.NOW}u;
-const GI_STATE_MEMORY: u32 = ${PROBE_STATE.MEMORY}u;
-const GI_STATE_SMOOTH_NOW: u32 = ${PROBE_STATE.SMOOTH_NOW}u;
-const GI_STATE_SMOOTH_MEMORY: u32 = ${PROBE_STATE.SMOOTH_MEMORY}u;
-const GI_STATE_LIGHT: u32 = ${PROBE_STATE.LIGHT}u;
-const GI_STATE_SHOWN: u32 = ${PROBE_STATE.SHOWN}u;
-const GI_STATE_CHANGE: u32 = ${PROBE_STATE.CHANGE}u;
-const GI_STATE_KNOWN: u32 = ${PROBE_STATE.KNOWN}u;
 const GI_VIEW_RESET: u32 = ${GI_VIEW_FLAGS.RESET}u;
 const GI_VIEW_ADAPTIVE: u32 = ${GI_VIEW_FLAGS.ADAPTIVE}u;
 const GI_VIEW_REFLECTIONS: u32 = ${GI_VIEW_FLAGS.REFLECTIONS}u;

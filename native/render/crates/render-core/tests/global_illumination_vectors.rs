@@ -35,10 +35,12 @@ fn sum(words: &[u32]) -> String {
     format!("{:x}", words.iter().fold(0x811c_9dc5u32, |h, w| (h ^ w).wrapping_mul(0x0100_0193)))
 }
 
-const STEPS: [(Step, &str); 10] = [
+const STEPS: [(Step, &str); 12] = [
     (Step::Place, "screenProbePlace"),
     (Step::Adaptive, "screenProbeAdaptive"),
     (Step::Trace, "screenProbeTrace"),
+    (Step::FilterFirst, "screenProbeFilterFirst"),
+    (Step::FilterAgain, "screenProbeFilterAgain"),
     (Step::Filter, "screenProbeFilter"),
     (Step::Integrate, "gatherIntegrate"),
     (Step::Reflect, "reflectionTrace"),

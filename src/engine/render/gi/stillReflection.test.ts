@@ -5,7 +5,7 @@
 // `native/render/crates/render-shader/tests/kernels_gi.rs`.)
 import { describe, expect, it } from "vitest";
 import { shaderSource } from "../shaderSource/shaderSource";
-import { GATHER_HISTORY_RULES, GI_HISTORY_FRAMES } from "./gatherHistory";
+import { GATHER_HISTORY_RULES, GI_REFLECTION_FRAMES } from "./gatherHistory";
 import { REFLECTION_DENOISE_RULES } from "./reflectionDenoise";
 import { REFLECTION_RAY_RULES } from "./reflectionRays";
 import { GI_WORLD_RULES } from "./worldRules";
@@ -22,7 +22,6 @@ const reuseShare = f<(ownPdf: number, likeness: number, allPdfs: number) => numb
 const hitCode = f<(distance: number, coverage: number, u: number) => number>("giHitCode");
 const codeCoverage = f<(code: number) => number>("giHitCodeCoverage");
 const codeDistance = f<(code: number) => number>("giHitCodeDistance");
-const historyFrames = f<(frames: number, max: number, change: number) => number>("giHistoryFrames");
 const toY = f<(c: number[]) => number[]>("giToYCoCg");
 const reach = f<(mean: number[], sigma: number[], noise: number) => number[]>("giReflectionReach");
 const clampTo = f<(history: number[], mean: number[], reach: number[], coverage: number) => number[]>("giReflectionClamp");
@@ -59,8 +58,6 @@ class Ball {
   readonly pixels = Array.from({ length: W * H }, () => ({ light: 0, frames: 0, noise: 0, shown: 0 }));
   readonly alpha: number;
   lamp = 1;
-  /** What the gather's probes say of the light's change this frame. */
-  change = 0;
   frame = 0;
 
   constructor(roughness: number, private readonly full: boolean) {
@@ -103,7 +100,7 @@ class Ball {
         weight += w;
       }
       const mean = first.map((v) => v / weight), sigma = second.map((v, a) => Math.sqrt(Math.max(v / weight - mean[a]! ** 2, 0)));
-      const before = historyFrames(s.frames, GI_HISTORY_FRAMES, this.change);
+      const before = s.frames;
       if (before <= 0) {
         s.light = now.light;
         s.frames = Math.max(now.coverage, 1e-3);
@@ -111,7 +108,7 @@ class Ball {
       } else {
         const history = [s.light, s.light, s.light], most = reach(mean, sigma, s.noise);
         const kept = clampTo(history, mean, most, now.coverage);
-        s.frames = reflectionFrames(before, GI_HISTORY_FRAMES, now.coverage, clampDistance(history, kept, most));
+        s.frames = reflectionFrames(before, GI_REFLECTION_FRAMES, now.coverage, clampDistance(history, kept, most));
         const share = Math.min(now.coverage / s.frames, 1);
         s.noise = noiseStep(s.noise, mean, kept, share);
         s.light = kept[0]! * (1 - share) + now.light * share;
@@ -166,16 +163,15 @@ describe("a glossy ball in a still room (K114)", () => {
     }
   }, 180_000); // (half a minute alone; the limit is for a busy machine)
 
-  it("lets a lamp that goes out go out, at once where the probes see it go and soon where they do not", () => {
-    for (const [seen, full, checks] of [[true, false, [[1, 0.01]]], [false, false, [[8, 0.2], [32, 0.11]]], [false, true, [[8, 0.13], [32, 0.07]]]] as const) {
+  it("lets a lamp that goes out go out soon", () => {
+    for (const [full, checks] of [[false, [[8, 0.2], [32, 0.11]]], [true, [[8, 0.13], [32, 0.07]]]] as const) {
       const ball = new Ball(0.1, full);
       ball.run(60);
       const before = ball.mean - ROOM;
       ball.lamp = ROOM / LAMP.light;
-      ball.change = seen ? 1 : 0;
       let frames = 0;
       for (const [at, most] of checks) {
-        ball.run(at - frames, () => (ball.change = 0));
+        ball.run(at - frames);
         frames = at;
         const left = (ball.mean - ROOM) / before;
         expect(left).toBeLessThan(most);
