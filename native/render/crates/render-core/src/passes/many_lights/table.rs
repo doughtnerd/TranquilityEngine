@@ -29,8 +29,7 @@ pub fn row(of: &Local) -> [u32; WORDS] {
         }
     };
     let (area, spot) = (of.kind == light_kind::AREA, of.kind == light_kind::SPOT);
-    // (an area light has no end: its size is its falloff)
-    let range = if of.range > 0.0 && !area { of.range } else { UNLIMITED_RANGE as f32 };
+    let range = if of.range > 0.0 { of.range } else { UNLIMITED_RANGE as f32 };
     put(light::POSITION, &of.position);
     put(light::RANGE, &[range]);
     put(light::COLOR, &of.radiance);
@@ -249,9 +248,9 @@ mod tests {
         assert_eq!(radius, [0.5, 0.5, 0.0]);
         let cones = [&point, &spot, &area].map(|of| [floats(of, light::CONE_SCALE, 1)[0], floats(of, light::CONE_OFFSET, 1)[0]]);
         assert_eq!(cones, [[0.0, 1.0], [4.0, -3.0], [0.0, 1.0]]);
-        // an area light's half sides, and no end
         let ranges = [&point, &spot, &area].map(|of| floats(of, light::RANGE, 1)[0]);
-        assert_eq!(ranges, [9.0, 9.0, UNLIMITED_RANGE as f32]);
+        assert_eq!(ranges, [9.0; 3]);
+        // an area light's half sides
         assert_eq!([floats(&area, light::AXIS_X, 3), floats(&area, light::AXIS_Y, 3)], [[1.5, 0.0, 0.0], [0.0, 0.0, 2.5]]);
         assert_eq!([floats(&point, light::AXIS_X, 3), floats(&spot, light::AXIS_Y, 3)], [[0.0; 3]; 2]);
     }

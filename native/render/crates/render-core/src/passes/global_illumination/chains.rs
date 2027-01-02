@@ -111,45 +111,45 @@ const fn wired<const N: usize>(from: &[Binding]) -> [Binding; N] {
 }
 
 macro_rules! specs {
-    ($($kernel:ident = $key:expr),* $(,)?) => {
+    ($($kernel:ident = $key:expr $(, timed $timing:ident)?);* $(;)?) => {
         [$({
             const KERNEL: Kernel = kernels::$kernel;
             const STEPS: [Step<'static>; 1] = [Step { entry: KERNEL.entry, dispatch: EACH }];
             const WIRED: [Binding; KERNEL.bindings.len()] = wired(KERNEL.bindings);
             let spec: PassSpec<'static> = KERNEL.spec(KEYS, $key, &STEPS);
-            PassSpec { bindings: &WIRED, ..spec }
+            PassSpec { bindings: &WIRED, $(timing: pass_name::$timing,)? ..spec }
         }),*]
     };
 }
 
 /// The kernels of [`world`], in the order of `world::Groups`.
 pub static WORLD: [PassSpec<'static>; 5] =
-    specs![LIGHT_GRID = 1, VOXEL_SURFACE = 2, VOXEL_LIGHT = 3, PROBE_TRACE = 4, PROBE_PUBLISH = 5];
+    specs![LIGHT_GRID = 1; VOXEL_SURFACE = 2; VOXEL_LIGHT = 3; PROBE_TRACE = 4; PROBE_PUBLISH = 5];
 
 /// The kernels of [`view`], in the order of `turn::Step`.
 pub static OF_VIEW: [PassSpec<'static>; STEPS] = specs![
-    SCREEN_PROBE_PLACE = 16,
-    SCREEN_PROBE_ADAPTIVE = 17,
-    SCREEN_PROBE_TRACE = 18,
-    SCREEN_PROBE_FILTER_FIRST = 26,
-    SCREEN_PROBE_FILTER_AGAIN = 27,
-    SCREEN_PROBE_FILTER = 19,
-    GATHER_INTEGRATE = 20,
-    REFLECTION_TRACE = 21,
-    REFLECTION_RESOLVE = 22,
-    GATHER_HISTORY = 23,
-    DIFFUSE_BILATERAL = 24,
-    REFLECTION_BILATERAL = 25,
+    SCREEN_PROBE_PLACE = 16;
+    SCREEN_PROBE_ADAPTIVE = 17;
+    SCREEN_PROBE_TRACE = 18;
+    SCREEN_PROBE_FILTER_FIRST = 26;
+    SCREEN_PROBE_FILTER_AGAIN = 27;
+    SCREEN_PROBE_FILTER = 19;
+    GATHER_INTEGRATE = 20;
+    REFLECTION_TRACE = 21, timed REFLECTION_RAYS;
+    REFLECTION_RESOLVE = 22, timed REFLECTION_FILTER;
+    GATHER_HISTORY = 23;
+    DIFFUSE_BILATERAL = 24;
+    REFLECTION_BILATERAL = 25, timed REFLECTION_FILTER;
 ];
 
 /// The kernels of [`keep`]: the copy, then a level each.
 pub static COLOURS: [PassSpec<'static>; COLOUR_LEVELS as usize] = specs![
-    COLOR_COPY = 32,
-    COLOR_DOWN_0 = 33,
-    COLOR_DOWN_1 = 34,
-    COLOR_DOWN_2 = 35,
-    COLOR_DOWN_3 = 36,
-    COLOR_DOWN_4 = 37,
+    COLOR_COPY = 32;
+    COLOR_DOWN_0 = 33;
+    COLOR_DOWN_1 = 34;
+    COLOR_DOWN_2 = 35;
+    COLOR_DOWN_3 = 36;
+    COLOR_DOWN_4 = 37;
 ];
 
 /// The most kernels a chain runs in a frame.

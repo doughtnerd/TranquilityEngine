@@ -134,11 +134,15 @@ fn mlAreaShapeOf(light: MlLight) -> f32 {
   return f32((light.flags >> ML_LIGHT_FLAG_SHAPE_SHIFT) & ML_LIGHT_FLAG_SHAPE_MASK);
 }
 
-/** An area light's (diffuse, specular) form factors at the surface, \`minv\` the LTC matrix (\`mlAreaTerms\`, view space). */
+/** An area light's (diffuse, specular) form factors at the surface, let down to 0 at its range as a point light is, from
+ *  its centre; \`minv\` the LTC matrix (\`mlAreaTerms\`, view space). */
 fn mlAreaLightTerms(light: MlLight, s: MlSurface, minv: mat3x3f) -> vec2f {
   let hx = (params.view * vec4f(light.axisX, 0.0)).xyz;
   let hy = (params.view * vec4f(light.axisY, 0.0)).xyz;
-  return mlAreaTerms(mlAreaShapeOf(light), minv, s.position, s.normal, s.view, mlLightPosition(light), hx, hy);
+  let centre = mlLightPosition(light);
+  let way = centre - s.position;
+  let window = mlRangeWindow(dot(way, way), 1.0 / (light.range * light.range));
+  return window * mlAreaTerms(mlAreaShapeOf(light), minv, s.position, s.normal, s.view, centre, hx, hy);
 }
 `;
 

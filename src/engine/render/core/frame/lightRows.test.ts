@@ -448,14 +448,14 @@ describe("the core frame's light rows (task F4)", () => {
     expect(liveRows().map((r) => r.position[0]).sort()).toEqual([1, 4]);
   });
 
-  it("writes an area light's shape and size along its node, with no reach whatever its range says, and none on a tier without them", async () => {
+  it("writes an area light's shape and size along its node, and its range as its reach, and none on a tier without them", async () => {
     Graphics._configure(TIERS);
     Graphics._apply("Some");
     const world = World.require();
     const panel = light("panel", { type: "area", width: 3, height: 0.5, range: 4, intensity: 2, unit: "nits" }, [1, 0, 0]);
     panel.node.transform!.eulerAngles = [0.3, 0.8, 0.4];
     panel.node.transform!.scale.set(2, 1, 1);
-    light("disc", { type: "area", areaShape: "disc", width: -1 }, [2, 0, 0]);
+    light("disc", { type: "area", areaShape: "disc", width: -1, range: 0 }, [2, 0, 0]);
     const tube = light("tube", { type: "area", areaShape: "tube" }, [3, 0, 0]);
     const s = await start(world);
     await settle(s, world);
@@ -465,9 +465,9 @@ describe("the core frame's light rows (task F4)", () => {
       return [at(x).kind, at(x).range, t.areaShape[row], ...t.areaSize.subarray(row * 2, row * 2 + 2)];
     };
     expect([1, 2, 3].map(shape)).toEqual([
-      [LIGHT_KIND_AREA, 0, AREA_SHAPE_RECTANGLE, 3, 0.5],
+      [LIGHT_KIND_AREA, 4, AREA_SHAPE_RECTANGLE, 3, 0.5],
       [LIGHT_KIND_AREA, 0, AREA_SHAPE_DISC, 0, 1],
-      [LIGHT_KIND_AREA, 0, AREA_SHAPE_TUBE, 1, 1],
+      [LIGHT_KIND_AREA, 10, AREA_SHAPE_TUBE, 1, 1],
     ]);
     const m = world.worldMatrix(panel.node.entity), o = panel.node.entity * 16, long = Math.hypot(m[o]!, m[o + 1]!, m[o + 2]!);
     expect(long).toBeCloseTo(2, 5);

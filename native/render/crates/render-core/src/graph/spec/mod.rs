@@ -528,7 +528,7 @@ pub struct PassSpec<'a> {
     pub keys: u8,
     pub first_key: u32,
     /// The name its device pass is timed under (`render_abi::tables::pass_name`, the kind's `PASS_NAME`); 0: not
-    /// timed.
+    /// timed, and a kernel of a chain under the chain's name.
     pub timing: u32,
     pub work: Work,
     pub place: Place,

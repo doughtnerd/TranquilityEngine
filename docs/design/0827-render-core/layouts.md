@@ -25,7 +25,7 @@ by its task D12b (`FrameSettings.fog_grid`, which was `fog_wind`'s unused fourth
 `VOLUMETRIC_FOG`, `FOG`, `SKY` and `CLOUDS`, and with them D8b2's `VIRTUAL_SHADOWS`): `ABI_VERSION` `0x6e6997df`,
 by its task D8c1 (the pass name `DISTANCE_FIELD`): `ABI_VERSION` `0x33237417`,
 by its task D8c2 (the pass name `MANY_LIGHTS`) and by its task D8c3 (the pass name `GLOBAL_ILLUMINATION`): `ABI_VERSION` `0x35705486`,
-and by its task D10′ (the pass name `TEMPORAL`): `ABI_VERSION` `0x775c3905`.
+and by its task D10′ (the pass name `TEMPORAL`) and by the names the reflections are timed under: `ABI_VERSION` `0x842d578f`.
 
 - **Authority.** The declarations in `native/render/crates/render-abi/src/tables.rs` (and `exports.rs`) are the
   layout; the generated `src/engine/render/core/abi.generated.ts` and `native/render/include/render.h` are written
@@ -2036,6 +2036,8 @@ Each set's bits, by bit number; `Value` is the mask (`1 << bit`). A set's width 
 | `PASS_NAME_MANY_LIGHTS` | 100 | 15 |
 | `PASS_NAME_GLOBAL_ILLUMINATION` | 101 | 15 |
 | `PASS_NAME_TEMPORAL` | 102 | 15 |
+| `PASS_NAME_REFLECTION_RAYS` | 103 | 15 |
+| `PASS_NAME_REFLECTION_FILTER` | 104 | 15 |
 | `SHADING_MODEL_DEFAULT` | 0 | 11 |
 | `SHADING_MODEL_UNLIT` | 1 | 11 |
 | `SHADING_MODEL_HAIR` | 2 | 11 |

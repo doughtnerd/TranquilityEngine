@@ -5,7 +5,7 @@
 export const ABI_FAMILY = { name: "render", id: 32, version: 1 } as const;
 
 /** The 32-bit FNV-1a hash of every descriptor below (api-and-models.md section 4.1). The module's `abi_version()` returns the same number. */
-export const ABI_VERSION = 0x775c3905;
+export const ABI_VERSION = 0x842d578f;
 
 /** The header every record starts with: the opcode (`u16`, the family id in the high byte), then the family's version (`u16`). */
 export const WIRE_HEADER = { bytes: 4, opcode: 0, version: 2 } as const;
@@ -789,6 +789,12 @@ export const PASS_NAME_GLOBAL_ILLUMINATION = 101;
 
 /** Revision 15. The temporal anti-aliasing (`core / temporal`). */
 export const PASS_NAME_TEMPORAL = 102;
+
+/** Revision 15. The rays of the reflections (`core / reflectionRays`). */
+export const PASS_NAME_REFLECTION_RAYS = 103;
+
+/** Revision 15. The reflections made of those rays (`core / reflectionFilter`). */
+export const PASS_NAME_REFLECTION_FILTER = 104;
 
 /** Revision 11. `Material.shading_model`: the built-in surface. */
 export const SHADING_MODEL_DEFAULT = 0;

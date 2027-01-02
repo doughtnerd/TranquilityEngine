@@ -3131,3 +3131,9 @@ their own entries above.
   Godot integrates a cosine about the nearest point there; Epic's documents only say that rect lights light the fog.
   Checks: the GI ones, the whole of `render-shader` (its pins of the colour text taken again: `light_about` has one argument more), the passes of
   `render-core` and its fog, light and colour tests, one typecheck, `--check`, 52 modules through Tint, no messages.
+- **The two fixes on the laptop (2027-01-02, `736f21174`): the frame 149.5 to 131.2 ms.** The reflections went from 50 to 33; the fog only from 28.7 to 27.3, so the
+  integral was not what it cost. It is how often it is asked: the tubes had no end, and every froxel met all 24. With them off the frame is 94.9 ms (fog 4.9, colour
+  8.9). Lesson: count how often a thing runs before making it cheaper.
+- **Area lights end at their range (0821, row 49).** The owner: "what does unreal or Godot do?" Both give one a range and cull by
+  it. The scene's tubes had `range: 10` written in them all along.
+- **The reflections are timed apart** (`core / reflectionRays`, `core / reflectionFilter`): a chain's kernels may have names of their own to be timed under.

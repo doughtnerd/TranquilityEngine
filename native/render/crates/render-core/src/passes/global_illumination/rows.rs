@@ -182,8 +182,6 @@ fn row(light: &WorldLight, atlas: [u32; 2]) -> [u32; LIGHT_WORDS] {
             let [width, height] = light.size.map(|side| side.max(0.0));
             let share = if light.shape == area_shape::DISC { core::f32::consts::FRAC_PI_4 } else { 1.0 };
             let area = width * height * share;
-            // (as the surfaces have it: an area light has no end)
-            range = 0.0;
             colour = colour.map(|channel| channel * area);
             source = area * core::f32::consts::FRAC_1_PI;
             if light.shape != area_shape::TUBE {

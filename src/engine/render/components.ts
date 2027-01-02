@@ -188,7 +188,7 @@ const castsShadowMaps = (t: Readonly<Record<string, unknown>>): boolean => (t.ty
  * Camera); point lights shine every way; ambient light lights everything evenly; area lights are a
  * rectangle facing their node's +Z (ADR 0688). Intensity is
  * physical: 1 is full brightness for a directional light, and point and spot lights fade with the
- * square of distance (1 = full brightness at 1 m), reaching nothing beyond `range`.
+ * square of distance (1 = full brightness at 1 m). They and area lights reach nothing beyond `range`.
  */
 @component("engine.Light")
 export class Light extends Component {
@@ -218,7 +218,7 @@ export class Light extends Component {
     shownWhen: (t) => t.type !== "ambient",
   })
   accessor unit: LightUnit = "legacy";
-  /** Point and spot: how far the light reaches, in metres (0 = no limit). */
+  /** Point, spot and area: how far the light reaches, in metres (0 = no limit); an area light's is from its centre. */
   @field(Number) accessor range = 10;
   /** Spot: the cone's full angle in degrees. */
   @field(Number) accessor spotAngle = 30;

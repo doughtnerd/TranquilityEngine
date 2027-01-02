@@ -23,7 +23,7 @@ extern "C" {
 #define RENDER_FAMILY_ID 32u
 #define RENDER_FAMILY_VERSION 1u
 /** The 32-bit FNV-1a hash of every descriptor below; the core's abi_version() returns the same number. */
-#define RENDER_ABI_VERSION 0x775c3905u
+#define RENDER_ABI_VERSION 0x842d578fu
 /** The header every record starts with: the opcode (uint16_t, the family id in the high byte), then the family's version (uint16_t). */
 #define RENDER_WIRE_HEADER_BYTES 4u
 #define RENDER_WIRE_HEADER_OPCODE 0u
@@ -723,6 +723,12 @@ typedef char render_check_scalars[(sizeof(float) == 4 && sizeof(double) == 8 && 
 
 /** Revision 15. The temporal anti-aliasing (`core / temporal`). */
 #define RENDER_PASS_NAME_TEMPORAL 102u
+
+/** Revision 15. The rays of the reflections (`core / reflectionRays`). */
+#define RENDER_PASS_NAME_REFLECTION_RAYS 103u
+
+/** Revision 15. The reflections made of those rays (`core / reflectionFilter`). */
+#define RENDER_PASS_NAME_REFLECTION_FILTER 104u
 
 /** Revision 11. `Material.shading_model`: the built-in surface. */
 #define RENDER_SHADING_MODEL_DEFAULT 0u

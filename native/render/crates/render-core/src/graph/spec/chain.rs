@@ -65,7 +65,8 @@ pub struct ChainSpec<'a> {
     pub name: &'static str,
     /// Its device pass's label, `<pass>/<feature>/<asset-or-view>`.
     pub label: &'a str,
-    /// As [`PassSpec::timing`].
+    /// As [`PassSpec::timing`]: the name of the kernels that have none of their own. Kernels one after the other under one
+    /// name share a compute pass.
     pub timing: u32,
     pub place: Place,
     /// What it makes once a frame.
@@ -263,6 +264,13 @@ const _: () = assert!(
     "a kernel's declared views are the bits of a u16"
 );
 
+/// The commands from `first` to the next one's, timed under one name.
+#[derive(Clone, Copy, Debug)]
+struct Part {
+    timing: u32,
+    first: usize,
+}
+
 /// The run of a chain: a kind holds one for each it has. The module's notes.
 #[derive(Debug, Default)]
 pub struct ChainRun {
@@ -279,6 +287,8 @@ pub struct ChainRun {
     given: [Given; GIVEN_MOST],
     textures: [GivenTexture; GIVEN_TEXTURES_MOST],
     commands: Vec<ComputeCommand>,
+    /// The compute passes `commands` are shared out to.
+    parts: Vec<Part>,
     offsets: Vec<u32>,
     readbacks: Readbacks,
     starts: Starts,
@@ -315,6 +325,7 @@ impl ChainRun {
             && grow(&mut self.views, room.views)
             && grow(&mut self.commands, room.runs * (2 * steps.unwrap_or(0) + 1))
             && grow(&mut self.offsets, room.runs * dynamic.unwrap_or(0))
+            && grow(&mut self.parts, room.runs)
             && self.readbacks.reserve(answer_bytes)
             && self.starts.reserve(made, !chain.starts.is_empty());
         if grown && self.held.len() < kernels.len() {
@@ -597,9 +608,9 @@ impl ChainRun {
             .answers(first, count, &mut self.stats, device, each);
     }
 
-    /// Performs the chain's passes of `run`: what its new resources start with, every kernel in one compute pass, then
-    /// the readbacks, in one encoder submitted here. Nothing when it waits or is refused ([`Self::refusal`]). On a
-    /// new device it makes its layouts and runs from a later frame. Allocates nothing on the core's heap.
+    /// Performs the chain's passes of `run`: what its new resources start with, its kernels in a compute pass for each name
+    /// they are timed under in turn, then the readbacks, in one encoder submitted here. Nothing when it waits or is
+    /// refused ([`Self::refusal`]). On a new device it makes its layouts and runs from a later frame. Allocates nothing on the core's heap.
     pub fn execute<D: Device>(
         &mut self,
         chain: &ChainSpec<'_>,
@@ -642,21 +653,24 @@ impl ChainRun {
         };
         let mut status = Status::Ok;
         if works {
-            let timestamp = (chain.timing != 0)
-                .then(|| passes::timing_tag(frame.frame.settings.frame, chain.timing));
-            let desc = ComputePassDesc {
-                label: chain.label,
-                timestamp,
-            };
             let (device, drawn) = (&mut *frame.device, &mut frame.drawn);
-            let recorded =
-                passes::compute_pass(device, drawn, encoder, &desc, &self.commands, &self.offsets);
-            match recorded {
-                Ok(()) => {
-                    self.ran = true;
-                    self.stats.ran += 1;
+            for (at, part) in self.parts.iter().enumerate() {
+                let end = self.parts.get(at + 1).map_or(self.commands.len(), |next| next.first);
+                let desc = ComputePassDesc {
+                    label: chain.label,
+                    timestamp: (part.timing != 0)
+                        .then(|| passes::timing_tag(frame.frame.settings.frame, part.timing)),
+                };
+                let commands = &self.commands[part.first..end];
+                let recorded = passes::compute_pass(device, drawn, encoder, &desc, commands, &self.offsets);
+                if recorded.is_err() {
+                    status = Status::Device;
+                    break;
                 }
-                Err(_) => status = Status::Device,
+            }
+            if status == Status::Ok {
+                self.ran = true;
+                self.stats.ran += 1;
             }
         }
         if status == Status::Ok && reads && self.ran {
@@ -723,6 +737,7 @@ impl ChainRun {
         };
         self.commands.clear();
         self.offsets.clear();
+        self.parts.clear();
         for &(kernel, number) in &self.runs {
             let spec = &kernels[usize::from(kernel)];
             let held = &mut self.held[usize::from(kernel)];
@@ -747,6 +762,7 @@ impl ChainRun {
             let Some(first) = push_offsets(spec, number, &mut self.offsets) else {
                 return false;
             };
+            let timing = if spec.timing != 0 { spec.timing } else { chain.timing };
             let mut is_bound = held.group.is_null();
             for (step, pipeline) in spec.steps.iter().zip(pipelines) {
                 let buffer = |source| {
@@ -762,6 +778,10 @@ impl ChainRun {
                     }
                     Sized::Missing => return false,
                 };
+                if self.parts.last().is_none_or(|part| part.timing != timing) {
+                    let first = self.commands.len();
+                    self.parts.push(Part { timing, first });
+                }
                 self.commands.push(ComputeCommand::SetPipeline(pipeline));
                 if !is_bound {
                     self.commands.push(ComputeCommand::SetBindGroup {

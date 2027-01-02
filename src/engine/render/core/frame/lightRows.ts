@@ -13,9 +13,9 @@
  *   `legacy`, never below 0; of a spot in candela with an IES profile, the profile's peak times the intensity (`intensityOf`, 982);
  * - the reach (`range`; a range of 0 or less is "no limit", as Babylon's `lightRange`, 193) and a spot's cone: the full
  *   angle clamped to 1° to 179°, the inner angle `angle × (1 − softness)` with the softness clamped to 0 to 1 (1164);
- * - an area light's shape, and its width and height in metres. It HAS NO REACH (0): `range` is a point and a spot light's
- *   (`Light.range`, 10 unless a project says), which Babylon's path never reads of an area light. A tier whose `areaLights`
- *   is 0 draws none; above 0 the number limits nothing here, as every light is in the core's clusters (ruling R161);
+ * - an area light's shape, and its width and height in metres. Its reach is its `range` too, from its centre, as Unreal's
+ *   rect light has its attenuation radius and Godot's area light its range (Babylon's path never reads it of one). A tier
+ *   whose `areaLights` is 0 draws none; above 0 the number limits nothing here, as every light is in the core's clusters (ruling R161);
  * - its node's +X, which an area light's width, a tube and a cookie lie along; its cookie and a spot's profile by their
  *   rows in the light atlas (`lightAtlasRows.ts`, which chooses the lights that have their cookie); and `cookieTiling`: a
  *   directional light's metres a repeat covers and its shift, with y below 0 for a node that is mirrored, whose +Y is the
@@ -447,8 +447,8 @@ class LightRows implements RowWriter {
       row.z = matrix[o + 14]!;
       row.cookie = cookie;
       row.ies = ies;
-      // The reach only point and spot lights have; 0 (no limit) is written after the row, below.
-      const reach = kind === LIGHT_KIND_POINT || kind === LIGHT_KIND_SPOT ? l.range : 0;
+      // The reach of the lights that stand somewhere; 0 (no limit) is written after the row, below.
+      const reach = kind === LIGHT_KIND_POINT || kind === LIGHT_KIND_SPOT || kind === LIGHT_KIND_AREA ? l.range : 0;
       row.range = reach > 0 ? reach : 1;
       row.layerMask = out ? 0 : l.cullingMask >>> 0;
       row.spotOuter = 0;

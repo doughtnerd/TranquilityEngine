@@ -261,6 +261,8 @@ fn one_light_is_as_bright_by_the_pass_as_by_the_loop() {
             size: [1.0, 0.5],
             ..common
         },
+        // one whose end is near enough to dim it by half where the pixel is
+        LightRecord { kind: LightRecord::kind(AREA, 0, 0), range: 2.7, tangent: [1.0, 0.0, 0.0], size: [1.0, 0.5], ..common },
     ];
     let text = text(Surface::Opaque);
     for (type_of, light) in lights.into_iter().enumerate() {
@@ -298,7 +300,7 @@ fn one_light_is_as_bright_by_the_pass_as_by_the_loop() {
         let [half_x, half_y] = [light.tangent.map(|v| v * light.size[0] * 0.5), [0.0, light.size[1] * 0.5, 0.0]];
         let cone = if type_of == 1 { light.size } else { [0.0, 1.0] };
         let mut table = floats(&[light.position[0], light.position[1], light.position[2], range, 9.0, 6.0, 3.0]);
-        table.push(type_of as u32);
+        table.push(type_of.min(2) as u32);
         table.extend(floats(&[&light.direction[..], &[0.0], &half_x, &[cone[0]], &half_y, &[cone[1]]].concat()));
         table.extend([u32::MAX, u32::MAX, 0, u32::MAX]);
         kernel.bind("lights", table);

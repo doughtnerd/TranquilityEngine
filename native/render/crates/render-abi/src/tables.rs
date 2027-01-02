@@ -1669,6 +1669,10 @@ pub mod pass_name {
     pub const GLOBAL_ILLUMINATION: u32 = 101;
     /// Revision 15. The temporal anti-aliasing (task D10′): `temporal`.
     pub const TEMPORAL: u32 = 102;
+    /// Revision 15. The rays of global illumination's reflections, apart from the rest of it: `reflectionRays`.
+    pub const REFLECTION_RAYS: u32 = 103;
+    /// Revision 15. What makes a picture of those rays: `reflectionFilter`.
+    pub const REFLECTION_FILTER: u32 = 104;
 }
 
 /// Revision 11. Values of `Material.shading_model` (task D18′): the engine's shading models in
@@ -5513,6 +5517,8 @@ pub const CONSTS: &[Const] = &[
     Const { name: "PASS_NAME_MANY_LIGHTS", value: pass_name::MANY_LIGHTS, doc: "Revision 15. The many lights' kernels and what lays them out (`core / manyLights`)." },
     Const { name: "PASS_NAME_GLOBAL_ILLUMINATION", value: pass_name::GLOBAL_ILLUMINATION, doc: "Revision 15. Global illumination's kernels and what lays them out (`core / globalIllumination`)." },
     Const { name: "PASS_NAME_TEMPORAL", value: pass_name::TEMPORAL, doc: "Revision 15. The temporal anti-aliasing (`core / temporal`)." },
+    Const { name: "PASS_NAME_REFLECTION_RAYS", value: pass_name::REFLECTION_RAYS, doc: "Revision 15. The rays of the reflections (`core / reflectionRays`)." },
+    Const { name: "PASS_NAME_REFLECTION_FILTER", value: pass_name::REFLECTION_FILTER, doc: "Revision 15. The reflections made of those rays (`core / reflectionFilter`)." },
     Const { name: "SHADING_MODEL_DEFAULT", value: shading_model::DEFAULT as u32, doc: "Revision 11. `Material.shading_model`: the built-in surface." },
     Const { name: "SHADING_MODEL_UNLIT", value: shading_model::UNLIT as u32, doc: "Revision 11. `Material.shading_model`: unlit." },
     Const { name: "SHADING_MODEL_HAIR", value: shading_model::HAIR as u32, doc: "Revision 11. `Material.shading_model`: hair." },

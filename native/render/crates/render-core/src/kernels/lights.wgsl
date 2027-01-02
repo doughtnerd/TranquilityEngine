@@ -485,11 +485,7 @@ fn prefix(l: u32, v: u32) -> u32 {
 }
 fn lightHitsBox(light: MlLight, boxMin: vec3f, boxMax: vec3f) -> bool {
   let center = (params.view * vec4f(light.position, 1.0)).xyz;
-  var reach = light.range;
-  if (light.kind == ML_LIGHT_AREA) {
-    reach = reach + length(light.axisX) + length(light.axisY);
-  }
-  if (!mlSphereHitsBox(center, reach, boxMin, boxMax)) {
+  if (!mlSphereHitsBox(center, light.range, boxMin, boxMax)) {
     return false;
   }
   let dir = normalize((params.view * vec4f(light.direction, 0.0)).xyz);
@@ -1368,7 +1364,10 @@ fn mlAreaShapeOf(light: MlLight) -> f32 {
 fn mlAreaLightTerms(light: MlLight, s: MlSurface, minv: mat3x3f) -> vec2f {
   let hx = (params.view * vec4f(light.axisX, 0.0)).xyz;
   let hy = (params.view * vec4f(light.axisY, 0.0)).xyz;
-  return mlAreaTerms(mlAreaShapeOf(light), minv, s.position, s.normal, s.view, mlLightPosition(light), hx, hy);
+  let centre = mlLightPosition(light);
+  let way = centre - s.position;
+  let window = mlRangeWindow(dot(way, way), 1.0 / (light.range * light.range));
+  return window * mlAreaTerms(mlAreaShapeOf(light), minv, s.position, s.normal, s.view, centre, hx, hy);
 }
 fn mlCookieAtlasSize() -> vec2f {
   return vec2f(textureDimensions(cookieAtlas));

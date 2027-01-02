@@ -40,6 +40,8 @@ import {
   PASS_NAME_MANY_LIGHTS,
   PASS_NAME_GLOBAL_ILLUMINATION,
   PASS_NAME_TEMPORAL,
+  PASS_NAME_REFLECTION_RAYS,
+  PASS_NAME_REFLECTION_FILTER,
   PASS_NAME_GEOMETRY,
   PASS_NAME_HAIR_PREPASS,
   PASS_NAME_INSTANCE_CULL,
@@ -84,6 +86,8 @@ export const PASS_NAMES: ReadonlyMap<number, string> = new Map<number, string>([
   [PASS_NAME_MANY_LIGHTS, "manyLights"],
   [PASS_NAME_GLOBAL_ILLUMINATION, "globalIllumination"],
   [PASS_NAME_TEMPORAL, "temporal"],
+  [PASS_NAME_REFLECTION_RAYS, "reflectionRays"],
+  [PASS_NAME_REFLECTION_FILTER, "reflectionFilter"],
 ]);
 
 /** The name of pass name id `id`: a fixed or kind pass's, a shadow map's `shadow<i>`, else `pass <id>`. */

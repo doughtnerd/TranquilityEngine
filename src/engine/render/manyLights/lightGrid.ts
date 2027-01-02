@@ -125,11 +125,7 @@ fn prefix(l: u32, v: u32) -> u32 {
 /** Whether \`light\` reaches any point of the view-space box (conservative). */
 fn lightHitsBox(light: MlLight, boxMin: vec3f, boxMax: vec3f) -> bool {
   let center = (params.view * vec4f(light.position, 1.0)).xyz;
-  var reach = light.range;
-  if (light.kind == ML_LIGHT_AREA) {
-    reach = reach + length(light.axisX) + length(light.axisY);
-  }
-  if (!mlSphereHitsBox(center, reach, boxMin, boxMax)) {
+  if (!mlSphereHitsBox(center, light.range, boxMin, boxMax)) {
     return false;
   }
   let dir = normalize((params.view * vec4f(light.direction, 0.0)).xyz);
