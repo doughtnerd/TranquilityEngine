@@ -2925,9 +2925,17 @@ fn giScreenProbeIrradiance(probe: u32, n: vec3f) -> vec3f {
   let top = mix(giUnpackRadiance(probeMaps[at + row]), giUnpackRadiance(probeMaps[at + row + 1u]), l.z);
   return mix(bottom, top, l.w);
 }
-fn giProbeTexelRadiance(probe: u32, dir: vec3f) -> vec3f {
-  let t = giOctDirectionTexel(dir, GI_PROBE_OCT_SIZE);
-  return giUnpackRadiance(probeMaps[giFilteredAt(probe) + t.x + t.y * GI_PROBE_OCT_SIZE]);
+fn giProbeLobeRadiance(probe: u32, dir: vec3f) -> vec3f {
+  let l = giIrradianceLookup(giOctEncode(dir), f32(GI_PROBE_OCT_SIZE));
+  let first = giFilteredAt(probe);
+  var sum = vec3f(0.0);
+  for (var c = 0u; c < 4u; c++) {
+    let o = vec2u(c & 1u, c >> 1u);
+    let t = giOctBorderSource(vec2u(l.xy) + o, GI_PROBE_OCT_SIZE) - vec2u(1u);
+    let share = select(1.0 - l.z, l.z, o.x == 1u) * select(1.0 - l.w, l.w, o.y == 1u);
+    sum += giUnpackRadiance(probeMaps[first + t.x + t.y * GI_PROBE_OCT_SIZE]) * share;
+  }
+  return sum;
 }
 fn giScreenProbeState(half: u32, probe: u32) -> vec2f {
   let at = giPositionAt(half, probe);
@@ -2993,7 +3001,7 @@ fn giGatherPixel(px: vec2u, s: GiPixel) -> GiGathered {
     }
     let probe = corners.probes[k];
     diffuse += giScreenProbeIrradiance(probe, s.normal) * w;
-    lobe += giProbeTexelRadiance(probe, r) * w;
+    lobe += giProbeLobeRadiance(probe, r) * w;
     cosineLobe += giScreenProbeIrradiance(probe, r) * w;
     state += giScreenProbeState(half, probe) * w;
     weight += w;
@@ -3020,7 +3028,7 @@ fn giGatherPixel(px: vec2u, s: GiPixel) -> GiGathered {
         continue;
       }
       diffuse += giScreenProbeIrradiance(probe, s.normal) * w;
-      lobe += giProbeTexelRadiance(probe, r) * w;
+      lobe += giProbeLobeRadiance(probe, r) * w;
       cosineLobe += giScreenProbeIrradiance(probe, r) * w;
       state += giScreenProbeState(half, probe) * w;
       weight += w;

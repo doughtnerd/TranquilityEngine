@@ -3044,3 +3044,4 @@ their own entries above.
 - **Moving things are in the lighting voxels (K137; 2027-01-02).** Found while K136's kernel was read: they gave off and sent on nothing while they moved,
   and left their colour and glow where they set out. Every brick a mover touches now finds its faces each frame, which the GPU time is still to be
   measured for.
+- **No more facets in what a rather rough surface mirrors (K139; 2027-01-02).** The gather's light is read between its directions, not by the nearest.

@@ -248,6 +248,34 @@ fn a_direction_no_ray_was_traced_in_reads_the_probes_of_the_surfaces_room() {
     }
 }
 
+/// What a surface takes of a probe for what it mirrors changes as evenly as the light round the probe does: a bent
+/// surface showed the probe's 64 directions as facets (fault K139).
+#[test]
+fn a_probes_directions_are_no_facets_on_a_bent_surface() {
+    let mut module = module("GATHER_INTEGRATE");
+    view(&mut module, 0);
+    // brighter toward +y, evenly
+    let first = (2 * PROBES * 128) as usize;
+    let mut maps = vec![0u32; first + PROBES as usize * (64 + 100 + 2 * STATE_WORDS as usize)];
+    for texel in 0..64 {
+        let way = floats(&mut module, "giOctTexelDirection", &[texel % 8, texel / 8, 8]);
+        maps[first + texel as usize] = word(module.call("giPackRadiance", &[(1.5 + way[1]).to_bits(); 3])[0]);
+    }
+    module.bind("probeMaps", maps);
+    for lean in [0.1f32, 0.7, 1.4] {
+        let mut before = None;
+        for degrees in 0..=360 {
+            let (sine, cosine) = (degrees as f32).to_radians().sin_cos();
+            let dir = [cosine * lean.cos(), sine, cosine * lean.sin()];
+            let words: Vec<u32> = [0].into_iter().chain(bits(&dir)).collect();
+            let light = floats(&mut module, "giProbeLobeRadiance", &words)[0];
+            assert!((light - 1.5 - dir[1]).abs() < 0.13, "{degrees}, {lean}: {light}, {}", 1.5 + dir[1]);
+            let step = (light - before.replace(light).unwrap_or(light)).abs();
+            assert!(step < 0.05, "a step of {step} at {degrees}, {lean}");
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // The gather beside an edge
 

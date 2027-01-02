@@ -5,7 +5,7 @@
  * the same plane weight (Lumen weighs its adaptive probes as its uniform ones: an 8 × 8 cell across an edge holds one
  * probe, which stands for one of its two surfaces), or the world probes where no screen probe can. Diffuse: each probe's octahedral irradiance map (the filter's integral of its 64 directions)
  * read bilinearly at the pixel's normal (`giIrradianceLookup`), the same E/π quantity the world probes and Babylon's environment irradiance hold. Specular: the
- * probes' radiance in the reflected direction (one texel, about 0.2 sr: a lobe near roughness 0.4) blended toward the
+ * probes' radiance in the reflected direction (bilinear between their texels, about 0.2 sr each: a lobe near roughness 0.4) blended toward the
  * irradiance (the cosine lobe) as roughness rises past `maxRoughnessToTrace` (`giRoughSpecularBlend`); smooth pixels get the same
  * coarse answer until traced reflections (`reflections.ts`) replace it. Outputs, before the temporal filter
  * (`gatherHistory.ts`): diffuse with what the frame counts for in alpha (how much of the light the probes' rays have told,
@@ -46,9 +46,19 @@ fn giScreenProbeIrradiance(probe: u32, n: vec3f) -> vec3f {
   return mix(bottom, top, l.w);
 }
 
-fn giProbeTexelRadiance(probe: u32, dir: vec3f) -> vec3f {
-  let t = giOctDirectionTexel(dir, GI_PROBE_OCT_SIZE);
-  return giUnpackRadiance(probeMaps[giFilteredAt(probe) + t.x + t.y * GI_PROBE_OCT_SIZE]);
+// A probe's filtered radiance round dir, bilinear between its directions' texels: by the one texel dir is in, a bent
+// surface showed the texels as facets (K139).
+fn giProbeLobeRadiance(probe: u32, dir: vec3f) -> vec3f {
+  let l = giIrradianceLookup(giOctEncode(dir), f32(GI_PROBE_OCT_SIZE));
+  let first = giFilteredAt(probe);
+  var sum = vec3f(0.0);
+  for (var c = 0u; c < 4u; c++) {
+    let o = vec2u(c & 1u, c >> 1u);
+    let t = giOctBorderSource(vec2u(l.xy) + o, GI_PROBE_OCT_SIZE) - vec2u(1u);
+    let share = select(1.0 - l.z, l.z, o.x == 1u) * select(1.0 - l.w, l.w, o.y == 1u);
+    sum += giUnpackRadiance(probeMaps[first + t.x + t.y * GI_PROBE_OCT_SIZE]) * share;
+  }
+  return sum;
 }
 
 // How much of a probe's light its rays have told, and how far the light changed around it.
@@ -124,7 +134,7 @@ fn giGatherPixel(px: vec2u, s: GiPixel) -> GiGathered {
     }
     let probe = corners.probes[k];
     diffuse += giScreenProbeIrradiance(probe, s.normal) * w;
-    lobe += giProbeTexelRadiance(probe, r) * w;
+    lobe += giProbeLobeRadiance(probe, r) * w;
     cosineLobe += giScreenProbeIrradiance(probe, r) * w;
     state += giScreenProbeState(half, probe) * w;
     weight += w;
@@ -151,7 +161,7 @@ fn giGatherPixel(px: vec2u, s: GiPixel) -> GiGathered {
         continue;
       }
       diffuse += giScreenProbeIrradiance(probe, s.normal) * w;
-      lobe += giProbeTexelRadiance(probe, r) * w;
+      lobe += giProbeLobeRadiance(probe, r) * w;
       cosineLobe += giScreenProbeIrradiance(probe, r) * w;
       state += giScreenProbeState(half, probe) * w;
       weight += w;
