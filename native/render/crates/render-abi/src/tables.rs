@@ -1673,6 +1673,22 @@ pub mod pass_name {
     pub const REFLECTION_RAYS: u32 = 103;
     /// Revision 15. What makes a picture of those rays: `reflectionFilter`.
     pub const REFLECTION_FILTER: u32 = 104;
+    /// Revision 15. The rays of the probes on the screen, and where those stand: `screenProbes`.
+    pub const SCREEN_PROBES: u32 = 105;
+    /// Revision 15. What the probes on the screen take of each other: `screenProbeFilter`.
+    pub const SCREEN_PROBE_FILTER: u32 = 106;
+    /// Revision 15. The light a pixel takes from the probes on the screen: `gather`.
+    pub const GATHER: u32 = 107;
+    /// Revision 15. That light and the reflections with the frames before: `gatherHistory`.
+    pub const GATHER_HISTORY: u32 = 108;
+    /// Revision 15. The blur of a reflection that is new or noisy: `reflectionBlur`.
+    pub const REFLECTION_BLUR: u32 = 109;
+    /// Revision 15. The rays to the lights a pixel picked: `manyLightsRays`.
+    pub const MANY_LIGHTS_RAYS: u32 = 110;
+    /// Revision 15. The light of those: `manyLightsShade`.
+    pub const MANY_LIGHTS_SHADE: u32 = 111;
+    /// Revision 15. That light with the frames before, and its filter: `manyLightsFilter`.
+    pub const MANY_LIGHTS_FILTER: u32 = 112;
 }
 
 /// Revision 11. Values of `Material.shading_model` (task D18′): the engine's shading models in
@@ -5519,6 +5535,14 @@ pub const CONSTS: &[Const] = &[
     Const { name: "PASS_NAME_TEMPORAL", value: pass_name::TEMPORAL, doc: "Revision 15. The temporal anti-aliasing (`core / temporal`)." },
     Const { name: "PASS_NAME_REFLECTION_RAYS", value: pass_name::REFLECTION_RAYS, doc: "Revision 15. The rays of the reflections (`core / reflectionRays`)." },
     Const { name: "PASS_NAME_REFLECTION_FILTER", value: pass_name::REFLECTION_FILTER, doc: "Revision 15. The reflections made of those rays (`core / reflectionFilter`)." },
+    Const { name: "PASS_NAME_SCREEN_PROBES", value: pass_name::SCREEN_PROBES, doc: "Revision 15. The rays of the probes on the screen, and where those stand (`core / screenProbes`)." },
+    Const { name: "PASS_NAME_SCREEN_PROBE_FILTER", value: pass_name::SCREEN_PROBE_FILTER, doc: "Revision 15. What the probes on the screen take of each other (`core / screenProbeFilter`)." },
+    Const { name: "PASS_NAME_GATHER", value: pass_name::GATHER, doc: "Revision 15. The light a pixel takes from the probes on the screen (`core / gather`)." },
+    Const { name: "PASS_NAME_GATHER_HISTORY", value: pass_name::GATHER_HISTORY, doc: "Revision 15. That light and the reflections with the frames before (`core / gatherHistory`)." },
+    Const { name: "PASS_NAME_REFLECTION_BLUR", value: pass_name::REFLECTION_BLUR, doc: "Revision 15. The blur of a reflection that is new or noisy (`core / reflectionBlur`)." },
+    Const { name: "PASS_NAME_MANY_LIGHTS_RAYS", value: pass_name::MANY_LIGHTS_RAYS, doc: "Revision 15. The rays to the lights a pixel picked (`core / manyLightsRays`)." },
+    Const { name: "PASS_NAME_MANY_LIGHTS_SHADE", value: pass_name::MANY_LIGHTS_SHADE, doc: "Revision 15. The light of those (`core / manyLightsShade`)." },
+    Const { name: "PASS_NAME_MANY_LIGHTS_FILTER", value: pass_name::MANY_LIGHTS_FILTER, doc: "Revision 15. That light with the frames before, and its filter (`core / manyLightsFilter`)." },
     Const { name: "SHADING_MODEL_DEFAULT", value: shading_model::DEFAULT as u32, doc: "Revision 11. `Material.shading_model`: the built-in surface." },
     Const { name: "SHADING_MODEL_UNLIT", value: shading_model::UNLIT as u32, doc: "Revision 11. `Material.shading_model`: unlit." },
     Const { name: "SHADING_MODEL_HAIR", value: shading_model::HAIR as u32, doc: "Revision 11. `Material.shading_model`: hair." },

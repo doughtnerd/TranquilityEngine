@@ -203,13 +203,13 @@ fn a_frame_chooses_traces_lights_and_filters_before_the_first_lit_surface() {
     let mut lit = Lit::new(&[WHOLE]);
     lit.point(1.0);
     let frame = lit.warm();
-    assert_eq!(frame.order(&[GEOMETRY, CHOOSE, LIGHT, VOLUME, LAY, COLOUR]), [GEOMETRY, CHOOSE, LIGHT, LAY, COLOUR]);
+    assert_eq!(frame.turns(&[GEOMETRY, CHOOSE, LIGHT, VOLUME, LAY, COLOUR]), [GEOMETRY, CHOOSE, LIGHT, LAY, COLOUR]);
     // the depth chain's six levels, the coarse grid, the grid in four, the tiles' lists, the samples
     let over = |count: u32| [count, 1, 1];
     let chosen: Vec<_> = [3840, 960, 240, 60, 15, 4, 24, 1920, 1920, 1920, 1920, 3600, 900].map(over).into();
     assert_eq!(groups(frame.compute(CHOOSE)), chosen);
     // a ray a sample, then each pixel's light and the filter's two steps
-    assert_eq!(groups(frame.compute(LIGHT)), [900, 3600, 3600, 3600].map(over));
+    assert_eq!(frame.groups_of(LIGHT), [900, 3600, 3600, 3600].map(over));
     assert_eq!(lit.blocks(&frame), [[0, 0, 640, 360, 0, 0, FAR.to_bits()]]);
 }
 
@@ -222,8 +222,8 @@ fn four_views_are_lit_in_the_passes_of_one() {
     let steady = lit.warm();
     let moving = lit.frame_with(|lit| (0..4).for_each(|row| view(&mut lit.world.scene, View::view_matrix.index(), row, eye_at(0.1))));
     for frame in [&steady, &moving] {
-        assert_eq!(frame.order(&[GEOMETRY, CHOOSE, LIGHT, VOLUME, LAY, COLOUR]), [GEOMETRY, CHOOSE, LIGHT, LAY, COLOUR]);
-        assert_eq!([CHOOSE, LIGHT].map(|label| frame.compute(label).dispatches.len()), [13 * 4, 4 * 4]);
+        assert_eq!(frame.turns(&[GEOMETRY, CHOOSE, LIGHT, VOLUME, LAY, COLOUR]), [GEOMETRY, CHOOSE, LIGHT, LAY, COLOUR]);
+        assert_eq!([CHOOSE, LIGHT].map(|label| frame.groups_of(label).len()), [13 * 4, 4 * 4]);
         let blocks = [[0, 180], [320, 180], [0, 0], [320, 0]].map(|[x, y]| [x, y, 320, 180, 0, 0, FAR.to_bits()]);
         assert_eq!(lit.blocks(frame), blocks, "one draw a view, in the shared targets");
         assert_eq!(frame.passes(LAY).len(), 1);
@@ -467,7 +467,7 @@ fn a_fog_that_goes_on_from_frame_to_frame_reads_the_lights_volume() {
         assert_eq!(frame.computes(VOLUME).len(), usize::from(has));
         assert_eq!(lit.blocks(&frame)[0][4] != 0, has, "a blended surface is told of it in the same layers");
         if has {
-            assert_eq!(frame.order(&[CHOOSE, LIGHT, VOLUME, LAY, SCATTER, COLOUR]), [CHOOSE, LIGHT, VOLUME, LAY, SCATTER, COLOUR]);
+            assert_eq!(frame.turns(&[CHOOSE, LIGHT, VOLUME, LAY, SCATTER, COLOUR]), [CHOOSE, LIGHT, VOLUME, LAY, SCATTER, COLOUR]);
             let slices = lit.volume_told(&frame);
             assert!(slices > 1.0, "{slices} slices a row");
             // the volume's own light table is the surfaces'

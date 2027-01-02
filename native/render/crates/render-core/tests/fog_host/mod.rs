@@ -261,6 +261,18 @@ impl Frame {
         out
     }
 
+    /// [`Self::order`] with the passes that stand together as one: a chain is a pass for each name its kernels are timed under.
+    pub fn turns(&self, of: &[&str]) -> Vec<&str> {
+        let mut out = self.order(of);
+        out.dedup();
+        out
+    }
+
+    /// The workgroups of every kernel of the chain `label`, in its order.
+    pub fn groups_of(&self, label: &str) -> Vec<[u32; 3]> {
+        self.computes(label).into_iter().flat_map(groups).collect()
+    }
+
     /// Whether anything of the volumetric fog's ran, or was made.
     pub fn has_any(&self) -> bool {
         let ours = |label: &str| (label.contains("olumetric") || label.contains("fog")) && !label.contains("fogOver");

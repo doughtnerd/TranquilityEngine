@@ -28,6 +28,14 @@ import {
   PASS_NAME_TEMPORAL,
   PASS_NAME_REFLECTION_RAYS,
   PASS_NAME_REFLECTION_FILTER,
+  PASS_NAME_SCREEN_PROBES,
+  PASS_NAME_SCREEN_PROBE_FILTER,
+  PASS_NAME_GATHER,
+  PASS_NAME_GATHER_HISTORY,
+  PASS_NAME_REFLECTION_BLUR,
+  PASS_NAME_MANY_LIGHTS_RAYS,
+  PASS_NAME_MANY_LIGHTS_SHADE,
+  PASS_NAME_MANY_LIGHTS_FILTER,
   PASS_NAME_DECALS,
   PASS_NAME_GEOMETRY,
   PASS_NAME_HAIR_PREPASS,
@@ -202,7 +210,7 @@ describe("FrameStatsWriter on the core frame: the shadow maps' names (layout rev
 
 describe("FrameStatsWriter on the core frame: the kinds' passes (layout revision 11, names 80 to 90; revision 15, 91 to 94)", () => {
   it("reads each of the kinds' pass names under the name its key range has, and the ids around them as pass <id>", () => {
-    const r = rig();
+    const r = rig(4096);
     const writer = new FrameStatsWriter("passes");
     const stats = createFrameStats();
     const named: [number, string][] = [
@@ -231,8 +239,16 @@ describe("FrameStatsWriter on the core frame: the kinds' passes (layout revision
       [PASS_NAME_TEMPORAL, "temporal"],
       [PASS_NAME_REFLECTION_RAYS, "reflectionRays"],
       [PASS_NAME_REFLECTION_FILTER, "reflectionFilter"],
+      [PASS_NAME_SCREEN_PROBES, "screenProbes"],
+      [PASS_NAME_SCREEN_PROBE_FILTER, "screenProbeFilter"],
+      [PASS_NAME_GATHER, "gather"],
+      [PASS_NAME_GATHER_HISTORY, "gatherHistory"],
+      [PASS_NAME_REFLECTION_BLUR, "reflectionBlur"],
+      [PASS_NAME_MANY_LIGHTS_RAYS, "manyLightsRays"],
+      [PASS_NAME_MANY_LIGHTS_SHADE, "manyLightsShade"],
+      [PASS_NAME_MANY_LIGHTS_FILTER, "manyLightsFilter"],
     ];
-    expect(named.map(([id]) => id)).toEqual([80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 100, 101, 102, 103, 104]);
+    expect(named.map(([id]) => id)).toEqual([80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112]);
     const expected: Record<string, number> = {};
     named.forEach(([id, name], at) => {
       passTime(r, id, 100 * (at + 1), 5);
@@ -254,7 +270,7 @@ describe("FrameStatsWriter on the core frame: the kinds' passes (layout revision
     const writer = new FrameStatsWriter("passes");
     const stats = createFrameStats();
     const ids = [PASS_NAME_GEOMETRY, PASS_NAME_COLOUR, PASS_NAME_TONEMAP, PASS_NAME_PRESENT];
-    for (let id = PASS_NAME_SKIN; id <= PASS_NAME_REFLECTION_FILTER; id++) ids.push(id);
+    for (let id = PASS_NAME_SKIN; id <= PASS_NAME_MANY_LIGHTS_FILTER; id++) ids.push(id);
     for (let light = 0; light < PASS_NAME_SHADOW_MOST; light++) ids.push(PASS_NAME_SHADOW_FIRST + light);
     for (const id of ids) passTime(r, id, 100, 7);
     writer.write(stats, plan(), r.data, ring(r));

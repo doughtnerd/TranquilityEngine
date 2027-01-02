@@ -19,7 +19,7 @@ use crate::Timestamp;
 pub const TIMING_FRAMES: usize = 4;
 
 /// The most passes of one frame that are timed; a frame's passes after the last one are not.
-pub const TIMED_PASSES: usize = 64;
+pub const TIMED_PASSES: usize = 128;
 
 /// The query indices of one slot: a begin and an end write a timed pass.
 pub const QUERIES_PER_FRAME: u32 = (TIMED_PASSES * 2) as u32;

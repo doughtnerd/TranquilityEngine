@@ -1,19 +1,19 @@
 {
-  "sourceHash": "ca408318a10bf43135e87d888ca5fb11",
+  "sourceHash": "cae2aa6cca80d5aa661a6b98b19ea0fd",
   "toolsHash": "9468a884ce7111d1c9986dc2bea9dbb1",
   "bytes": {
-    "myco_render.wasm": 4606889,
+    "myco_render.wasm": 4606994,
     "myco_render_page.wasm": 92360,
-    "myco_render_null.wasm": 5973395,
+    "myco_render_null.wasm": 5973441,
     "myco_render.vsm.wgsl": 88816,
     "myco_render.field.wgsl": 21668,
     "myco_render.lights.wgsl": 155828,
     "myco_render.gi.wgsl": 130782
   },
   "sha256": {
-    "myco_render.wasm": "778a30cac589af24387b9682aa687d4c11a8f98628e5e9e9ea91760ae6c0b29d",
-    "myco_render_page.wasm": "4f8283fad2eb8b3d44321243ee06b8ad4fbf843278c6e6b236fff5d0858a5f7a",
-    "myco_render_null.wasm": "1783894613bc474b204f288e52240db52b330215e7f4482cc67b8e0ff376eeb1",
+    "myco_render.wasm": "3f403284ae1e921ec4032733f7dfbe96867033651050b0e2ac3d61807ef0dd46",
+    "myco_render_page.wasm": "c0a217942cd2b7a412c48b42c0dc1e6e1ecb842659e498354fb7074a6e974b4a",
+    "myco_render_null.wasm": "3fed5510a224bb9ff80ff75f824fd6113c3b1eabeef205fdfcddd87ec0807faf",
     "myco_render.vsm.wgsl": "fcd644250d3db1447e573361571e184b514d27872071c51f0dc2be9de8d9884f",
     "myco_render.field.wgsl": "3eac6724632ac0fc0bfc24118a4a683202b1ea09d59a7e03f528d74d17eefe7e",
     "myco_render.lights.wgsl": "d48b0120ffa4c2bfa6cfb32d83104f95d58b4897568f2c2115106732ac00d248",

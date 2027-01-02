@@ -57,19 +57,6 @@ fn kernels<'a>(lit: &'a Lit, frame: &Frame, chain: &str) -> Vec<&'a str> {
     frame.computes(chain).iter().flat_map(|pass| &pass.dispatches).map(|run| gi::kernel(lit, run.pipeline)).collect()
 }
 
-/// The labels of `of` in the order they ran, each once for the passes that stand together: a view's kernels are in a pass for
-/// each name they are timed under.
-fn order<'a>(frame: &'a Frame, of: &[&str]) -> Vec<&'a str> {
-    let mut ran = frame.order(of);
-    ran.dedup();
-    ran
-}
-
-/// The workgroups of every kernel of `chain`.
-fn ran(frame: &Frame, chain: &str) -> Vec<[u32; 3]> {
-    frame.computes(chain).into_iter().flat_map(groups).collect()
-}
-
 /// What the frame wrote into global illumination's buffers and the field's: the buffer's name and the bytes.
 fn sent(lit: &Lit, frame: &Frame) -> Vec<(&'static str, usize)> {
     let names = gi::names(lit, frame);
@@ -87,17 +74,18 @@ fn a_frame_lights_the_world_gathers_the_view_and_keeps_its_colour() {
     let mut lit = gi::lit(MEDIUM, &[WHOLE]);
     let frame = gi::warm(&mut lit);
     let all = [GEOMETRY, WORLD, GATHER, LAY, COLOUR, KEEP, TONEMAP];
-    assert_eq!(order(&frame, &all), all);
+    assert_eq!(frame.turns(&all), all);
     assert_eq!(kernels(&lit, &frame, WORLD), ["voxel_light", "probe_trace", "probe_publish"]);
     assert_eq!(kernels(&lit, &frame, GATHER), STEADY);
     // 640 by 360: 40 by 23 probes on the screen, and the pixels in groups of 8; a ray of a
     // reflection for each two by two of them
     let [probes, pixels, rays] = [[5, 3, 1], [80, 45, 1], [40, 23, 1]];
-    assert_eq!(ran(&frame, GATHER), [probes, [920, 1, 1], [920, 1, 1], [920, 1, 1], [920, 1, 1], pixels, rays, pixels, pixels, pixels]);
-    // the rays of the reflections, and what makes a picture of them, are timed apart
+    assert_eq!(frame.groups_of(GATHER), [probes, [920, 1, 1], [920, 1, 1], [920, 1, 1], [920, 1, 1], pixels, rays, pixels, pixels, pixels]);
+    // each part is timed under a name of its own
     let timed: Vec<_> = frame.computes(GATHER).iter().map(|pass| pass.timestamp.unwrap() & 0xFF).collect();
-    use pass_name::{GLOBAL_ILLUMINATION, REFLECTION_FILTER, REFLECTION_RAYS};
-    assert_eq!(timed, [GLOBAL_ILLUMINATION, REFLECTION_RAYS, REFLECTION_FILTER, GLOBAL_ILLUMINATION, REFLECTION_FILTER]);
+    use pass_name::{GATHER as INTEGRATE, GATHER_HISTORY, REFLECTION_BLUR, REFLECTION_FILTER, REFLECTION_RAYS, SCREEN_PROBES, SCREEN_PROBE_FILTER};
+    let parts = [SCREEN_PROBES, SCREEN_PROBE_FILTER, INTEGRATE, REFLECTION_RAYS, REFLECTION_FILTER, GATHER_HISTORY, REFLECTION_BLUR];
+    assert_eq!(timed, parts);
     let levels = [[80, 45, 1], [40, 23, 1], [20, 12, 1], [10, 6, 1], [5, 3, 1], [3, 2, 1]];
     assert_eq!(groups(frame.compute(KEEP)), levels);
     assert_eq!((gi::laid(&frame), gi::layers(&lit, &frame, 1)), (1, vec![[0, 1]]));
@@ -153,7 +141,7 @@ fn the_gathered_light_is_laid_beside_every_other_term_of_the_screen() {
         }
         lit.begin();
         let frame = gi::warm(&mut lit);
-        assert_eq!(order(&frame, &[GATHER, LAY, COLOUR]), [GATHER, LAY, COLOUR], "{others:03b}");
+        assert_eq!(frame.turns(&[GATHER, LAY, COLOUR]), [GATHER, LAY, COLOUR], "{others:03b}");
         // (the occlusion and the contact shadows have a layer each before it, the many lights two)
         let first = i32::from(has(1)) + i32::from(has(2)) + 2 * i32::from(has(0));
         assert_eq!((gi::laid(&frame), gi::layers(&lit, &frame, 1)), (1, vec![[first, first + 1]]), "{others:03b}");
@@ -218,8 +206,8 @@ fn four_views_are_gathered_in_the_passes_of_one() {
     let moving = lit.frame_with(|lit| (0..4).for_each(|row| view(&mut lit.world.scene, View::view_matrix.index(), row, eye_at(0.1))));
     let all = [GEOMETRY, WORLD, GATHER, LAY, COLOUR, KEEP, TONEMAP];
     for frame in [&still, &moving] {
-        assert_eq!(order(frame, &all), all);
-        assert_eq!([WORLD, GATHER, KEEP].map(|label| ran(frame, label).len()), [3, 4 * STEADY.len(), 4 * 6]);
+        assert_eq!(frame.turns(&all), all);
+        assert_eq!([WORLD, GATHER, KEEP].map(|label| frame.groups_of(label).len()), [3, 4 * STEADY.len(), 4 * 6]);
         assert_eq!((frame.passes(LAY).len(), gi::laid(frame)), (1, 4), "one draw a view, in the shared targets");
         assert_eq!(Lit::made(frame), [""; 0], "nothing is made");
         assert_eq!(gi::told(&lit, frame), [ON; 4]);

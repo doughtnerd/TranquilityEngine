@@ -131,7 +131,7 @@ fn the_samples_ask_for_their_pages_after_they_are_chosen_and_before_the_pages_ar
         });
         let order = [GEOMETRY, MARKING, CHOOSE, ASK, PAGES, MASKS, LIGHT, LAY, COLOUR];
         for frame in [&steady, &moving] {
-            assert_eq!(frame.order(&order), order);
+            assert_eq!(frame.turns(&order), order);
             assert_eq!(traces(&lit, frame), [0, 0, views, 0]);
             // a workgroup for 64 of the pixels that choose
             let asks = lit.runs(frame, REQUESTS);
@@ -196,7 +196,7 @@ fn the_pass_lights_every_frame_while_the_kernels_of_longer_rays_are_made() {
     let mut short = 0;
     for at in 0..WARM {
         let frame = lit.frame();
-        assert_eq!((laid(&frame), frame.computes(LIGHT).len()), (1, 1), "frame {at} is lit");
+        assert_eq!((laid(&frame), !frame.computes(LIGHT).is_empty()), (1, true), "frame {at} is lit");
         match traces(&lit, &frame) {
             [1, 0, 0, 0] => short += 1,
             [0, 0, 1, 0] => break,

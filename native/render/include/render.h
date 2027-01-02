@@ -23,7 +23,7 @@ extern "C" {
 #define RENDER_FAMILY_ID 32u
 #define RENDER_FAMILY_VERSION 1u
 /** The 32-bit FNV-1a hash of every descriptor below; the core's abi_version() returns the same number. */
-#define RENDER_ABI_VERSION 0x842d578fu
+#define RENDER_ABI_VERSION 0x9562e1ddu
 /** The header every record starts with: the opcode (uint16_t, the family id in the high byte), then the family's version (uint16_t). */
 #define RENDER_WIRE_HEADER_BYTES 4u
 #define RENDER_WIRE_HEADER_OPCODE 0u
@@ -729,6 +729,30 @@ typedef char render_check_scalars[(sizeof(float) == 4 && sizeof(double) == 8 && 
 
 /** Revision 15. The reflections made of those rays (`core / reflectionFilter`). */
 #define RENDER_PASS_NAME_REFLECTION_FILTER 104u
+
+/** Revision 15. The rays of the probes on the screen, and where those stand (`core / screenProbes`). */
+#define RENDER_PASS_NAME_SCREEN_PROBES 105u
+
+/** Revision 15. What the probes on the screen take of each other (`core / screenProbeFilter`). */
+#define RENDER_PASS_NAME_SCREEN_PROBE_FILTER 106u
+
+/** Revision 15. The light a pixel takes from the probes on the screen (`core / gather`). */
+#define RENDER_PASS_NAME_GATHER 107u
+
+/** Revision 15. That light and the reflections with the frames before (`core / gatherHistory`). */
+#define RENDER_PASS_NAME_GATHER_HISTORY 108u
+
+/** Revision 15. The blur of a reflection that is new or noisy (`core / reflectionBlur`). */
+#define RENDER_PASS_NAME_REFLECTION_BLUR 109u
+
+/** Revision 15. The rays to the lights a pixel picked (`core / manyLightsRays`). */
+#define RENDER_PASS_NAME_MANY_LIGHTS_RAYS 110u
+
+/** Revision 15. The light of those (`core / manyLightsShade`). */
+#define RENDER_PASS_NAME_MANY_LIGHTS_SHADE 111u
+
+/** Revision 15. That light with the frames before, and its filter (`core / manyLightsFilter`). */
+#define RENDER_PASS_NAME_MANY_LIGHTS_FILTER 112u
 
 /** Revision 11. `Material.shading_model`: the built-in surface. */
 #define RENDER_SHADING_MODEL_DEFAULT 0u

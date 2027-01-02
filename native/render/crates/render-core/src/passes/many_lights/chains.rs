@@ -117,32 +117,32 @@ const fn wired<const N: usize>(from: &[Binding]) -> [Binding; N] {
 }
 
 macro_rules! specs {
-    ($($kernel:ident = $key:expr),* $(,)?) => {
+    ($($kernel:ident = $key:expr $(, timed $timing:ident)?);* $(;)?) => {
         [$({
             const KERNEL: Kernel = kernels::$kernel;
             const STEPS: [Step<'static>; 1] = [Step { entry: KERNEL.entry, dispatch: EACH }];
             const WIRED: [Binding; KERNEL.bindings.len()] = wired(KERNEL.bindings);
             let spec: PassSpec<'static> = KERNEL.spec(KEYS, $key, &STEPS);
-            PassSpec { bindings: &WIRED, ..spec }
+            PassSpec { bindings: &WIRED, $(timing: pass_name::$timing,)? ..spec }
         }),*]
     };
 }
 
 /// The kernels of `manyLightsChoose`.
 pub static CHOOSE: [PassSpec<'static>; 13] = specs![
-    DEPTH_CHAIN = 1,
-    DEPTH_CHAIN_REDUCE1 = 2,
-    DEPTH_CHAIN_REDUCE2 = 3,
-    DEPTH_CHAIN_REDUCE3 = 4,
-    DEPTH_CHAIN_REDUCE4 = 5,
-    DEPTH_CHAIN_REDUCE5 = 6,
-    GRID_COARSE = 7,
-    GRID_GRID0 = 8,
-    GRID_GRID1 = 9,
-    GRID_GRID2 = 10,
-    GRID_GRID3 = 11,
-    GRID_LISTS = 12,
-    SAMPLING = 13,
+    DEPTH_CHAIN = 1;
+    DEPTH_CHAIN_REDUCE1 = 2;
+    DEPTH_CHAIN_REDUCE2 = 3;
+    DEPTH_CHAIN_REDUCE3 = 4;
+    DEPTH_CHAIN_REDUCE4 = 5;
+    DEPTH_CHAIN_REDUCE5 = 6;
+    GRID_COARSE = 7;
+    GRID_GRID0 = 8;
+    GRID_GRID1 = 9;
+    GRID_GRID2 = 10;
+    GRID_GRID3 = 11;
+    GRID_LISTS = 12;
+    SAMPLING = 13;
 ];
 /// The levels of the depth chain are its first kernels, in order.
 pub const LEVELS: usize = 6;
@@ -155,22 +155,22 @@ macro_rules! light {
     ($trace:ident from $first:expr) => {
         [
             specs![
-                $trace = $first,
-                SHADE = $first + 1,
-                DENOISE_LOW_TEMPORAL = $first + 2,
-                DENOISE_LOW_SPATIAL = $first + 3
+                $trace = $first, timed MANY_LIGHTS_RAYS;
+                SHADE = $first + 1, timed MANY_LIGHTS_SHADE;
+                DENOISE_LOW_TEMPORAL = $first + 2, timed MANY_LIGHTS_FILTER;
+                DENOISE_LOW_SPATIAL = $first + 3, timed MANY_LIGHTS_FILTER
             ],
             specs![
-                $trace = $first,
-                SHADE = $first + 1,
-                DENOISE_MEDIUM_TEMPORAL = $first + 4,
-                DENOISE_MEDIUM_SPATIAL = $first + 5
+                $trace = $first, timed MANY_LIGHTS_RAYS;
+                SHADE = $first + 1, timed MANY_LIGHTS_SHADE;
+                DENOISE_MEDIUM_TEMPORAL = $first + 4, timed MANY_LIGHTS_FILTER;
+                DENOISE_MEDIUM_SPATIAL = $first + 5, timed MANY_LIGHTS_FILTER
             ],
             specs![
-                $trace = $first,
-                SHADE = $first + 1,
-                DENOISE_HIGH_TEMPORAL = $first + 6,
-                DENOISE_HIGH_SPATIAL = $first + 7
+                $trace = $first, timed MANY_LIGHTS_RAYS;
+                SHADE = $first + 1, timed MANY_LIGHTS_SHADE;
+                DENOISE_HIGH_TEMPORAL = $first + 6, timed MANY_LIGHTS_FILTER;
+                DENOISE_HIGH_SPATIAL = $first + 7, timed MANY_LIGHTS_FILTER
             ],
         ]
     };
@@ -182,10 +182,10 @@ pub static LIGHT: [[[PassSpec<'static>; 4]; TIERS.len()]; Rays::ALL.len()] =
 
 /// The kernels of `manyLightsVolume`, as [`LIGHT`]'s first.
 pub static FOG: [[PassSpec<'static>; 2]; Rays::ALL.len()] = [
-    specs![VOLUME_GRID = 40, VOLUME = 41],
-    specs![VOLUME_GRID_FIELD = 72, VOLUME_FIELD = 73],
-    specs![VOLUME_GRID_MAPS = 104, VOLUME_MAPS = 105],
-    specs![VOLUME_GRID_MAPS_FIELD = 136, VOLUME_MAPS_FIELD = 137],
+    specs![VOLUME_GRID = 40; VOLUME = 41],
+    specs![VOLUME_GRID_FIELD = 72; VOLUME_FIELD = 73],
+    specs![VOLUME_GRID_MAPS = 104; VOLUME_MAPS = 105],
+    specs![VOLUME_GRID_MAPS_FIELD = 136; VOLUME_MAPS_FIELD = 137],
 ];
 
 /// The most repetitions of a chain for one view.
