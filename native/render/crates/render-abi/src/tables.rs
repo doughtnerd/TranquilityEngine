@@ -2953,6 +2953,9 @@ wire_columns! {
         cold  target_height:  u16      @ Ts;
         /// The ECS entity id of the camera's node (the TypeScript side owns it).
         cold  owner:          u32      @ Ts;
+        /// Revision 15, appended (task D10′). How strongly the picture put together over the frames is sharpened, 0 (not
+        /// at all) to 1: the camera's `PostProcessing.sharpening` (`postEffects.ts`' `sharpeningOf`).
+        cold  sharpening:     f32      @ Ts;
     }
 }
 

@@ -11,7 +11,7 @@ import { Camera } from "../../camera";
 import { PostProcessing } from "../../components";
 import { Graphics } from "../../Graphics";
 import { LODGroup, MeshRenderer } from "../../meshRenderer";
-import { TONE_CURVE_ACES, TONE_CURVE_AGX, TONE_CURVE_NONE, VIEW } from "../abi";
+import { TONE_CURVE_ACES, TONE_CURVE_AGX, TONE_CURVE_NONE, VIEW, VIEW_PARAMS } from "../abi";
 import type { CoreHost } from "../CoreHost";
 import { CoreSurface } from "./CoreSurface";
 import { registerRowWriter, type RowWriter } from "./hooks";
@@ -101,7 +101,7 @@ describe("layout revision 9 on the core frame's path", () => {
   it("writes each camera view's tone curve and exposure from its camera's PostProcessing, as Babylon's finish reads them", async () => {
     const world = World.require();
     // camera order is depth order: rows 0 to 3
-    post(camera("aces", 0, -10), { toneMapping: "aces", exposure: 2.5 });
+    post(camera("aces", 0, -10), { toneMapping: "aces", exposure: 2.5, sharpening: 0.5 });
     post(camera("off", 1, -10), { toneMapping: "aces", exposure: 3 }).enabled = false;
     camera("plain", 2, -10);
     post(camera("dark", 3, -10), { toneMapping: "agx", exposure: 0 });
@@ -112,6 +112,8 @@ describe("layout revision 9 on the core frame's path", () => {
     // an exposure of 0 is black, not the column's "unset" (which the tone map reads as 1)
     expect(v.exposure[3]).toBeGreaterThan(0);
     expect(v.exposure[3]).toBeLessThan(1e-37);
+    // the default without enabled settings of its own
+    expect([...host!.table(VIEW_PARAMS).sharpening.slice(0, 4)]).toEqual([0.5, 0.25, 0.25, 0.25]);
   });
 
   it("clears a camera with no background of its own to the project's background, and one with its own to that", async () => {

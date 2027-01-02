@@ -25,7 +25,8 @@ by its task D12b (`FrameSettings.fog_grid`, which was `fog_wind`'s unused fourth
 `VOLUMETRIC_FOG`, `FOG`, `SKY` and `CLOUDS`, and with them D8b2's `VIRTUAL_SHADOWS`): `ABI_VERSION` `0x6e6997df`,
 by its task D8c1 (the pass name `DISTANCE_FIELD`): `ABI_VERSION` `0x33237417`,
 by its task D8c2 (the pass name `MANY_LIGHTS`) and by its task D8c3 (the pass name `GLOBAL_ILLUMINATION`): `ABI_VERSION` `0x35705486`,
-and by its task D10′ (the pass name `TEMPORAL`) and by the names the parts of global illumination and of the many lights are timed under: `ABI_VERSION` `0x9562e1dd`.
+by its task D10′ (the pass name `TEMPORAL`) and by the names the parts of global illumination and of the many lights are timed under: `ABI_VERSION` `0x9562e1dd`,
+and by its sharpening (`ViewParams.sharpening`): `ABI_VERSION` `0x1543d82c`.
 
 - **Authority.** The declarations in `native/render/crates/render-abi/src/tables.rs` (and `exports.rs`) are the
   layout; the generated `src/engine/render/core/abi.generated.ts` and `native/render/include/render.h` are written
@@ -491,7 +492,7 @@ A row table, 12 columns, dirty groups ALL; 70 bytes a row, 70024 bytes at 1,000 
 
 ### Table 20: `ViewParams`
 
-A list, 15 columns, no dirty group; 92 bytes a row, 92016 bytes at 1,000 rows.
+A list, 16 columns, no dirty group; 96 bytes a row, 96016 bytes at 1,000 rows.
 
 | # | Column | Type | Writer | Heat | Group | At 1,000 rows | Rev |
 |---|---|---|---|---|---|---|---|
@@ -510,6 +511,7 @@ A list, 15 columns, no dirty group; 92 bytes a row, 92016 bytes at 1,000 rows.
 | 12 | `target_width` | u16 | Ts | cold |  | 84016 | 7 |
 | 13 | `target_height` | u16 | Ts | cold |  | 86016 | 7 |
 | 14 | `owner` | u32 | Ts | cold |  | 88016 | 7 |
+| 15 | `sharpening` | f32 | Ts | cold |  | 92016 | 15 |
 
 ### Table 21: `SkinInstance`
 

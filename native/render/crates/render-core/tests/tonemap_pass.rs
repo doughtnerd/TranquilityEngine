@@ -170,7 +170,7 @@ fn each_draw_is_a_fullscreen_triangle_of_the_agx_pipeline_reading_the_scene_colo
         );
         assert!(matches!(
             entries[1].resource,
-            BindingResource::Buffer { size: 16, .. }
+            BindingResource::Buffer { size: 32, .. }
         ));
     }
     // one pipeline and one module, made once
@@ -190,7 +190,7 @@ fn each_draw_is_a_fullscreen_triangle_of_the_agx_pipeline_reading_the_scene_colo
         .map(|write| (write.offset, write.bytes))
         .collect();
     // frame 1 drew nothing (the pipeline pending), so wrote nothing; frames 2 and 3 the two views'
-    assert_eq!(writes, [(0, 16), (256, 16), (0, 16), (256, 16)]);
+    assert_eq!(writes, [(0, 32), (256, 32), (0, 32), (256, 32)]);
 }
 
 #[test]
@@ -475,7 +475,7 @@ fn two_cameras_with_two_curves_draw_each_with_its_own_pipeline_and_slot() {
         .map(|draw| device.pipeline(draw.pipeline).unwrap().label.as_str())
         .collect();
     assert_eq!(drawn, [PIPELINE, "tonemap/aces/finish"]);
-    // the uniform binds 16 bytes at a dynamic offset: each view's exposure is written into its own slot
+    // the uniform binds 32 bytes at a dynamic offset: each view's exposure is written into its own slot
     let values = log
         .made_of(MadeKind::Buffer)
         .find(|made| made.label == "tonemap/values/finish")
@@ -488,14 +488,14 @@ fn two_cameras_with_two_curves_draw_each_with_its_own_pipeline_and_slot() {
         .rev()
         .take(2)
         .collect();
-    assert_eq!(last_frame, [(256, 16), (0, 16)]);
+    assert_eq!(last_frame, [(256, 32), (0, 32)]);
     for draw in &pass.draws {
         let entries = device.bind_group(draw.bind_groups[0]).unwrap();
         assert!(matches!(
             entries[1].resource,
             BindingResource::Buffer {
                 offset: 0,
-                size: 16,
+                size: 32,
                 ..
             }
         ));

@@ -12,10 +12,10 @@ use fog_host::{groups, Frame, World, ALLOCATIONS, LEFT, RIGHT, WHOLE};
 use gbuffer_host::{common, VIEWS as VIEW_ROWS};
 use kinds_host::{Scene, COLOUR};
 use render_abi::tables::pass_name;
-use render_abi::View;
+use render_abi::{View, ViewParams};
 use render_core::graph::names;
 use render_core::Status;
-use render_device::{BindGroupId, TextureId};
+use render_device::{BindGroupId, BindingResource, TextureId};
 use render_null::ComputeRecord;
 use render_shader::temporal::{COPY, RESOLVE, VIEW_BYTES};
 
@@ -178,6 +178,39 @@ fn a_view_that_is_not_moved_beside_one_that_is_is_copied() {
     assert_eq!(entries(&world, pass), [COPY, RESOLVE]);
     assert_eq!(pass.dispatches.iter().map(|d| d.offsets[0]).collect::<Vec<_>>(), [0, 256]);
     assert_eq!(one.passes(TONEMAP)[0].draws.len(), 2);
+}
+
+#[test]
+fn a_view_put_together_is_sharpened_as_its_camera_asks_and_within_its_own_rectangle() {
+    let mut world = plain(&[LEFT, RIGHT]);
+    // the exposure, the sharpness, the scale and the rectangle's first pixel and last of each view
+    let values = |world: &mut World, moved: &[usize], asked: [f32; 2]| {
+        for (row, asked) in asked.into_iter().enumerate() {
+            // SAFETY: `cell` checks the row; the column is written with its own cell type.
+            let cell = unsafe { common::cell::<f32>(&mut world.scene.host.core, ViewParams::DESC.id, ViewParams::sharpening.index(), row) };
+            unsafe { cell.write(asked) };
+        }
+        let (frame, _) = warm(world, moved);
+        let pass = frame.passes(TONEMAP)[0];
+        let BindingResource::Buffer { buffer, .. } = world.entry(pass.draws[0].bind_groups[0], 1) else {
+            panic!("the values are a buffer's");
+        };
+        [0, 256].map(|at| {
+            let (.., bytes) = frame.writes.iter().find(|(id, offset, _)| *id == buffer && *offset == at).expect("written");
+            bytes.as_chunks::<4>().0.iter().map(|word| f32::from_le_bytes(*word)).collect::<Vec<_>>()
+        })
+    };
+    let [width, height] = world.scene.host.core.graph.surface_size().map(|pixels| pixels as f32);
+    let left = [1.0, 1.0, 0.0, 0.0, width / 2.0 - 1.0, height - 1.0];
+    let right = [1.0, 1.0, width / 2.0, 0.0, width - 1.0, height - 1.0];
+    // the left view's picture is its own frame's alone: as it is
+    let [a, b] = values(&mut world, &[1], [1.0, 1.0]);
+    assert_eq!((a[1], &a[2..], b[1], &b[2..]), (0.0, &left[..], 1.0, &right[..]));
+    let [a, b] = values(&mut world, &[0, 1], [0.0, 0.5]);
+    assert_eq!((a[1], b[1]), (0.0, 0.5));
+    // past the range: as much as there is; no number: none
+    let [a, b] = values(&mut world, &[0, 1], [9.0, f32::NAN]);
+    assert_eq!((a[1], b[1]), (1.0, 0.0));
 }
 
 /// The size of a texture of the device.

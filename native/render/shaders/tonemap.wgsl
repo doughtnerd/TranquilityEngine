@@ -28,12 +28,15 @@
 // Written by the pass from the key (`tonemap.rs`, `module_text`): 0 none, 1 ACES, 2 AgX, 3 Khronos PBR Neutral.
 const TONE_CURVE: u32 = 0u;
 
-// The finish pass's uniform values. `exposure`: what linear colour is multiplied by before the curve. `scale`: the scene
+// The finish pass's uniform values. `exposure`: what linear colour is multiplied by before the curve. `sharpness`: how
+// much of `sharpened`'s filter is put on, 0 none (a picture that is not put together over the frames). `scale`: the scene
 // colour's size over the finish's, 1 but for the few frames before the anti-aliasing that makes them alike can run.
+// `bounds`: the view's first pixel and its last, in x and y: the filter asks no other view's.
 struct ToneValues {
     exposure: f32,
-    pad0: f32,
+    sharpness: f32,
     scale: vec2f,
+    bounds: vec4f,
 }
 
 @group(0) @binding(0) var scene_colour: texture_2d<f32>;
@@ -62,6 +65,29 @@ fn exposed(source: vec3f, exposure: f32) -> vec3f {
     let lms = vec3f(dot(vec3f(0.390405, 0.549941, 0.00892632), c), dot(vec3f(0.0708416, 0.963172, 0.00135775), c), dot(vec3f(0.0231082, 0.128021, 0.936245), c));
     let back = vec3f(dot(vec3f(2.85847, -1.62879, -0.024891), lms), dot(vec3f(-0.210182, 1.1582, 0.000324281), lms), dot(vec3f(-0.041812, -0.118169, 1.06867), lms));
     return max(back, vec3f(0.0));
+}
+
+// A pixel made sharper by the four beside it: RCAS, FSR 1's contrast-adaptive sharpening with FSR 2's denoise (MIT;
+// `FsrRcasF` and `FSR_RCAS_LIMIT` of `ffx_fsr1.h`), which takes from the four as much as leaves the pixel within 0 and 1,
+// and half as much of a pixel that stands alone. `e` the pixel, `b` above, `d` left, `f` right, `h` below; `strength` 0 to
+// 1. Unreal sharpens in its tone mapper as well, by a filter it gives no bound; RCAS is what the component promises
+// (ADR 0780).
+fn sharpened(b: vec3f, d: vec3f, e: vec3f, f: vec3f, h: vec3f, strength: f32) -> vec3f {
+    let weights = vec3f(0.5, 1.0, 0.5);
+    let four = vec4f(dot(b, weights), dot(d, weights), dot(f, weights), dot(h, weights));
+    let own = dot(e, weights);
+    let high = max(max(max(four.x, four.y), max(four.z, four.w)), own);
+    let low = min(min(min(four.x, four.y), min(four.z, four.w)), own);
+    let mean = 0.25 * (four.x + four.y + four.z + four.w);
+    let noise = clamp(abs(mean - own) / max(high - low, 1e-20), 0.0, 1.0);
+    let least = min(min(b, d), min(f, h));
+    let most = max(max(b, d), max(f, h));
+    let hit_zero = least / max(most * 4.0, vec3f(1e-20));
+    let room = least * 4.0 - 4.0;
+    let hit_one = (1.0 - most) / select(room, vec3f(-1e-20), room == vec3f(0.0));
+    let lobes = max(-hit_zero, hit_one);
+    let lobe = max(-0.1875, min(max(max(lobes.x, lobes.y), lobes.z), 0.0)) * strength * (1.0 - 0.5 * noise);
+    return ((b + d + f + h) * lobe + e) / (4.0 * lobe + 1.0);
 }
 
 // Curve 0, none: clamped (`finishShader.ts:187`, the last branch).
@@ -119,12 +145,24 @@ fn vs_fullscreen(@builtin(vertex_index) index: u32) -> @builtin(position) vec4f 
     return vec4f(x * 2.0 - 1.0, 1.0 - y * 2.0, 0.0, 1.0);
 }
 
+// The picture's texel at `at`, exposed and within what a half float holds.
+fn beside(at: vec2f) -> vec3f {
+    let held = clamp(at, values.bounds.xy, values.bounds.zw);
+    return min(max(textureLoad(scene_colour, vec2i(held), 0).rgb * values.exposure, vec3f(0.0)), vec3f(65504.0));
+}
+
 // `finishShader.ts:201-220` with post otherwise off: the scene colour's texel at this pixel (the finish is the scene
 // colour's size but as `ToneValues.scale` says, so a load is Babylon's sample at the texel's centre), exposed, the curve, the encode; alpha kept.
 @fragment
 fn fs_tonemap(@builtin(position) at: vec4f) -> @location(0) vec4f {
     let source = textureLoad(scene_colour, vec2i(at.xy * values.scale), 0);
-    let c = exposed(source.rgb, values.exposure);
+    var c = vec3f(0.0);
+    if (values.sharpness > 0.0) {
+        let x = vec2f(1.0, 0.0);
+        c = exposed(sharpened(beside(at.xy - x.yx), beside(at.xy - x), beside(at.xy), beside(at.xy + x), beside(at.xy + x.yx), values.sharpness), 1.0);
+    } else {
+        c = exposed(source.rgb, values.exposure);
+    }
     var mapped = curve_none(c);
     switch TONE_CURVE {
         case 1u: { mapped = curve_aces(c); }

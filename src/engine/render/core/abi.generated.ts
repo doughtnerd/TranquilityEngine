@@ -5,7 +5,7 @@
 export const ABI_FAMILY = { name: "render", id: 32, version: 1 } as const;
 
 /** The 32-bit FNV-1a hash of every descriptor below (api-and-models.md section 4.1). The module's `abi_version()` returns the same number. */
-export const ABI_VERSION = 0x9562e1dd;
+export const ABI_VERSION = 0x1543d82c;
 
 /** The header every record starts with: the opcode (`u16`, the family id in the high byte), then the family's version (`u16`). */
 export const WIRE_HEADER = { bytes: 4, opcode: 0, version: 2 } as const;
@@ -5158,6 +5158,11 @@ export const VIEW_PARAMS = {
     { name: "targetHeight", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "ts", heat: "cold", group: null, loops: [] },
     /** The ECS entity id of the camera's node (the TypeScript side owns it). */
     { name: "owner", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: null, loops: [] },
+    /**
+     * Revision 15, appended (task D10′). How strongly the picture put together over the frames is sharpened, 0 (not
+     * at all) to 1: the camera's `PostProcessing.sharpening` (`postEffects.ts`' `sharpeningOf`).
+     */
+    { name: "sharpening", scalar: "f32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: null, loops: [] },
   ],
   /** A column's index: what `table_column_ptr` takes. */
   column: {
@@ -5176,9 +5181,10 @@ export const VIEW_PARAMS = {
     targetWidth: 12,
     targetHeight: 13,
     owner: 14,
+    sharpening: 15,
   },
   /** What Rust's layout rule gives at 1000 rows, for the test of `columnOffsets`. */
-  check: { capacity: 1000, offsets: [0, 24000, 32000, 40000, 48000, 56000, 64000, 72000, 76000, 77008, 78016, 82016, 84016, 86016, 88016], bytes: 92016 },
+  check: { capacity: 1000, offsets: [0, 24000, 32000, 40000, 48000, 56000, 64000, 72000, 76000, 77008, 78016, 82016, 84016, 86016, 88016, 92016], bytes: 96016 },
 } as const;
 
 /**

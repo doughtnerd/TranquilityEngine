@@ -21,6 +21,9 @@
 //! with no curve. Each view has its own slot of the uniform buffer ([`VALUES_STRIDE`] bytes, a dynamic offset a draw),
 //! written before the pass; each curve is its own pipeline, bound when the curve changes from the draw before.
 //!
+//! **Sharpening** (ADR 0780): a picture the anti-aliasing put together is sharpened by the camera's `ViewParams.sharpening`
+//! as it is read, before the curve, where Unreal's tone mapper sharpens too; no pass of its own.
+//!
 //! **The key** (`keys::Pass::Tonemap`'s range): `local = generation << 2 | curve`. The curve (Babylon's
 //! `TONE_MAPPING_CODE`) is written into the module's text as its `TONE_CURVE` constant, so the fragment has no branch
 //! at run time; the pipeline's label is `tonemap/<curve>/finish`. The generation counts the bind-group layouts the
@@ -38,7 +41,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use render_abi::tables::{pass_name, tone_curve};
-use render_abi::{Capacities, Status, View};
+use render_abi::{Capacities, Status, View, ViewParams};
 use render_device::{
     buffer_usage, shader_stage, BindGroupLayoutDesc, BindGroupLayoutEntry, BindGroupLayoutId,
     BindingResource, BindingType, ColorLoad, ColorTarget, CullMode, Device, FrontFace, PassCommand,
@@ -78,7 +81,7 @@ const VIEWS: u32 = 7;
 /// not a canvas's).
 const SHOWN_KINDS: [u8; 3] = [0, 2, 3];
 /// The uniform's bytes: `ToneValues` in the shader.
-const VALUES_BYTES: u64 = 16;
+const VALUES_BYTES: u64 = 32;
 /// The bytes between two views' values in the uniform buffer: WebGPU's least `minUniformBufferOffsetAlignment` that
 /// every device meets (256), the step a dynamic offset takes.
 pub const VALUES_STRIDE: u64 = 256;
@@ -163,17 +166,26 @@ fn curve_of(value: u8) -> usize {
     }
 }
 
+/// How much of the shader's sharpening a camera's `sharpening` (0 to 1) asks for: two stops of it less than all at 0, as
+/// FSR 2 reads its own (`ffx_fsr2.cpp`, `-2 s + 2` stops of `FsrRcasCon`), and none for 0 itself or for no number.
+fn sharpness_of(sharpening: f32) -> f32 {
+    if sharpening > 0.0 { libm::exp2f(2.0 * sharpening.min(1.0) - 2.0) } else { 0.0 }
+}
+
 /// A view's uniform values (`ToneValues`): the exposure, the view's `exposure` when it is finite and above zero, else
 /// 1 (a row the host left: Babylon's exposure with no PostProcessing component).
-/// `scale`: the picture's size over the finish's.
-fn tone_values(exposure: f32, scale: [f32; 2]) -> [u8; VALUES_BYTES as usize] {
+/// `sharpness`: [`sharpness_of`]'s. `scale`: the picture's size over the finish's. `placed`: the view's rectangle.
+fn tone_values(exposure: f32, sharpness: f32, scale: [f32; 2], placed: [u32; 4]) -> [u8; VALUES_BYTES as usize] {
     let exposure = if exposure.is_finite() && exposure > 0.0 {
         exposure
     } else {
         1.0
     };
     let mut bytes = [0; VALUES_BYTES as usize];
-    for (word, value) in bytes.chunks_exact_mut(4).zip([exposure, 0.0, scale[0], scale[1]]) {
+    // (the last pixel, not the one after it)
+    let [x, y, width, height] = placed.map(|pixels| pixels as f32);
+    let values = [exposure, sharpness, scale[0], scale[1], x, y, x + width - 1.0, y + height - 1.0];
+    for (word, value) in bytes.chunks_exact_mut(4).zip(values) {
         word.copy_from_slice(&value.to_le_bytes());
     }
     bytes
@@ -493,14 +505,19 @@ fn draw_set<D: Device>(
     let views = frame.frame.scene.views();
     // SAFETY: inside `execute_frame`, after the `plan` that published the scene's tables; the view rows are the host's
     // and nothing writes them before the next `frame_begin`.
-    let (kinds, rects, curves, exposures) = unsafe {
+    let (kinds, rects, curves, exposures, jitters) = unsafe {
         (
             views.column(View::kind),
             views.column(View::rect),
             views.column(View::tone_curve),
             views.column(View::exposure),
+            views.column(View::jitter),
         )
     };
+    // SAFETY: as above
+    let together = state.pictures[set] != names::SCENE_COLOUR;
+    let params = frame.frame.scene.view_params();
+    let sharpenings = unsafe { params.column(ViewParams::sharpening) };
     let mut bound = PipelineId::NULL;
     for row in 0..rows.min(kinds.len()) {
         if !SHOWN_KINDS.contains(&kinds[row]) {
@@ -538,9 +555,11 @@ fn draw_set<D: Device>(
             continue;
         }
         let offset = VALUES_STRIDE * row as u64;
+        // a view that is not put together over the frames (its picture is not moved) is not sharpened: nothing softened it
+        let sharpness = if together && jitters[row] != [0.0; 2] { sharpness_of(sharpenings.get(row).copied().unwrap_or(0.0)) } else { 0.0 };
         if frame
             .device
-            .buffer_write(values.id, offset, &tone_values(exposures[row], scale))
+            .buffer_write(values.id, offset, &tone_values(exposures[row], sharpness, scale, [x, y, width, height]))
             .is_err()
         {
             return Status::Device;
@@ -665,7 +684,7 @@ mod tests {
     use super::{curve_of, tone_values};
 
     fn exposure(value: f32) -> f32 {
-        f32::from_le_bytes(tone_values(value, [1.0; 2])[..4].try_into().unwrap())
+        f32::from_le_bytes(tone_values(value, 0.0, [1.0; 2], [0, 0, 1, 1])[..4].try_into().unwrap())
     }
 
     #[test]

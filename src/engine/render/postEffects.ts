@@ -107,6 +107,11 @@ export const SSLF_DEFAULTS = Object.freeze({ bloomMipBias: 1, startingPosition: 
 /** ADR 0780 §1.7: the RCAS sharpening a camera's settings don't set (the ADR's default, an open question there). */
 export const DEFAULT_SHARPENING = 0.25;
 
+/** How strongly a camera's picture is sharpened, 0 to 1: its enabled settings' `sharpening`, the default without any. */
+export function sharpeningOf(s: { sharpening?: number } | null | undefined): number {
+  return Math.min(1, Math.max(0, finiteOr(s?.sharpening, DEFAULT_SHARPENING)));
+}
+
 /**
  * Automatic exposure's settings (ADR 0686), already made valid: EV100 range (`minEv` < `maxEv`), percentiles 0–100, speeds
  * in EV per second, and how pixels are weighted (ADR 0722).
@@ -321,7 +326,7 @@ export function resolvePostEffects(s: PostSettings | null, tier: QualityTier, or
     motionBlur: on && runsMotionBlur(s!, tier) ? { intensity: Math.min(1, s!.motionBlurIntensity), samples: motionBlurSamples(s!.motionBlurSamples) } : null,
     ssr: on && runsSsr(s!, tier) ? { intensity: s!.ssrIntensity, maxDistance: positive(s!.ssrMaxDistance, 50), thickness: positive(s!.ssrThickness, 0.5), quality: tier.ssr as SSRQuality } : null,
     ssgi: on && runsSsgi(s!, tier) ? { intensity: s!.ssgiIntensity, radius: positive(s!.ssgiRadius, 5), quality: tier.ssgi as SSGIQuality } : null,
-    sharpening: on ? Math.min(1, Math.max(0, finiteOr(s!.sharpening, DEFAULT_SHARPENING))) : DEFAULT_SHARPENING,
+    sharpening: sharpeningOf(on ? s : null),
     panini: post ? paniniOf(s!) : null,
     filmGrain: post ? filmGrainOf(s!) : null,
     sslf: null,

@@ -23,7 +23,7 @@ extern "C" {
 #define RENDER_FAMILY_ID 32u
 #define RENDER_FAMILY_VERSION 1u
 /** The 32-bit FNV-1a hash of every descriptor below; the core's abi_version() returns the same number. */
-#define RENDER_ABI_VERSION 0x9562e1ddu
+#define RENDER_ABI_VERSION 0x1543d82cu
 /** The header every record starts with: the opcode (uint16_t, the family id in the high byte), then the family's version (uint16_t). */
 #define RENDER_WIRE_HEADER_BYTES 4u
 #define RENDER_WIRE_HEADER_OPCODE 0u
@@ -8735,7 +8735,7 @@ static inline uint64_t render_lod_group_column_offset(uint32_t column, uint32_t 
 #define RENDER_VIEW_PARAMS_KIND RENDER_TABLE_KIND_LIST
 #define RENDER_VIEW_PARAMS_ROWS_TYPE RENDER_SCALAR_U32
 #define RENDER_VIEW_PARAMS_ALIGNMENT 16u
-#define RENDER_VIEW_PARAMS_COLUMN_COUNT 15u
+#define RENDER_VIEW_PARAMS_COLUMN_COUNT 16u
 /** The camera's position, origin-relative metres: LOD's distance, occlusion's eye, the lights' camera. */
 /*   hot, written by ts, read by: lod, occlusion, lights; dirty group: none. */
 #define RENDER_VIEW_PARAMS_COL_EYE 0u
@@ -8908,12 +8908,26 @@ typedef uint16_t RenderViewParamsTargetHeight;
 #define RENDER_VIEW_PARAMS_COL_OWNER_HEAT RENDER_HEAT_COLD
 #define RENDER_VIEW_PARAMS_COL_OWNER_CHECK_OFFSET 88016u
 typedef uint32_t RenderViewParamsOwner;
-#define RENDER_VIEW_PARAMS_CHECK_BYTES 92016u
+/**
+ * Revision 15, appended (task D10?). How strongly the picture put together over the frames is sharpened, 0 (not
+ * at all) to 1: the camera's `PostProcessing.sharpening` (`postEffects.ts`' `sharpeningOf`).
+ */
+/*   cold, written by ts, read by: -; dirty group: none. */
+#define RENDER_VIEW_PARAMS_COL_SHARPENING 15u
+#define RENDER_VIEW_PARAMS_COL_SHARPENING_TYPE RENDER_SCALAR_F32
+#define RENDER_VIEW_PARAMS_COL_SHARPENING_LANES 1u
+#define RENDER_VIEW_PARAMS_COL_SHARPENING_SIZE 4u
+#define RENDER_VIEW_PARAMS_COL_SHARPENING_ALIGN 16u
+#define RENDER_VIEW_PARAMS_COL_SHARPENING_WRITER RENDER_WRITER_TS
+#define RENDER_VIEW_PARAMS_COL_SHARPENING_HEAT RENDER_HEAT_COLD
+#define RENDER_VIEW_PARAMS_COL_SHARPENING_CHECK_OFFSET 92016u
+typedef float RenderViewParamsSharpening;
+#define RENDER_VIEW_PARAMS_CHECK_BYTES 96016u
 /** Where column `column` of the table starts for `capacity` rows; `column == RENDER_VIEW_PARAMS_COLUMN_COUNT` gives the block's size. */
 static inline uint64_t render_view_params_column_offset(uint32_t column, uint32_t capacity) {
-    static const uint32_t stride[15] = {24u, 8u, 8u, 8u, 8u, 8u, 8u, 4u, 1u, 1u, 4u, 2u, 2u, 2u, 4u};
-    static const uint32_t align[15] = {16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u};
-    return render_column_offset(stride, align, 15u, column, capacity);
+    static const uint32_t stride[16] = {24u, 8u, 8u, 8u, 8u, 8u, 8u, 4u, 1u, 1u, 4u, 2u, 2u, 2u, 4u, 4u};
+    static const uint32_t align[16] = {16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u};
+    return render_column_offset(stride, align, 16u, column, capacity);
 }
 
 /**

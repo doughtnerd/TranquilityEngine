@@ -495,3 +495,33 @@ fn the_exposure_multiplies_the_linear_colour_before_the_curve() {
     // a negative texel is black before the exposure (`finishShader.ts:156`)
     assert_eq!(shader_finish([-1.0, -0.5, 0.0], 1.3, Curve::None), [0.0; 3]);
 }
+
+/// What the shader's sharpening makes of a pixel `e` with `b` above it, `d` left, `f` right and `h` below.
+fn sharpened([b, d, e, f_, h]: [[f32; 3]; 5], strength: f32) -> [f32; 3] {
+    eval("sharpened", &[v3(b), v3(d), v3(e), v3(f_), v3(h), f(strength)])
+}
+
+#[test]
+fn sharpening_steepens_an_edge_and_leaves_a_flat_place_and_a_bright_one_alone() {
+    // a flat place, whatever its light, and no strength: the pixel it was
+    for lit in [0.0f32, 0.18, 1.0, 40.0] {
+        assert_close(sharpened([[lit; 3]; 5], 1.0), [f64::from(lit); 3], "a flat place");
+    }
+    let edge = [[0.4; 3], [0.2; 3], [0.4; 3], [0.6; 3], [0.4; 3]];
+    assert_close(sharpened(edge, 0.0), [0.4; 3], "no strength");
+
+    // the soft side of an edge, by hand: the lobe is the least of 0.2 / (4 * 0.5), 0.5 / 3.2 and the limit 0.1875, which
+    // is 0.1, and half the pixel's stray of 0.1 from the mean 0.3 over the range 0.3 is taken from it
+    let side = [[0.2; 3], [0.2; 3], [0.2; 3], [0.5; 3], [0.2; 3]];
+    let lobe = -0.1f64 * (1.0 - 0.5 * (0.075 / 0.3));
+    assert_close(sharpened(side, 1.0), [(1.1 * lobe + 0.2) / (4.0 * lobe + 1.0); 3], "an edge's dark side");
+    assert!(sharpened(side, 1.0)[0] < sharpened(side, 0.5)[0] && sharpened(side, 0.5)[0] < 0.2);
+
+    // never under 0 nor over 1: black beside white
+    for own in [0.0, 0.05, 0.95, 1.0] {
+        let [r, g, b] = sharpened([[0.0; 3], [1.0; 3], [own; 3], [0.5; 3], [0.0, 1.0, 0.5]], 1.0);
+        assert!([r, g, b].iter().all(|x| (0.0..=1.0).contains(x)), "{own}: {r} {g} {b}");
+    }
+    // a pixel beside one brighter than white (a lamp) keeps what it has
+    assert_close(sharpened([[0.4; 3], [30.0; 3], [0.4; 3], [0.4; 3], [0.4; 3]], 1.0), [0.4; 3], "beside a lamp");
+}

@@ -49,7 +49,7 @@ import type { World } from "../../../core/World";
 import type { Camera } from "../../camera";
 import { PostProcessing } from "../../components";
 import { Graphics } from "../../Graphics";
-import { finishExposure, upscaleModeOf, type ToneMappingName } from "../../postEffects";
+import { finishExposure, sharpeningOf, upscaleModeOf, type ToneMappingName } from "../../postEffects";
 import { renderSpace } from "../../renderOrigin";
 import type { PixelGrid } from "../../RenderSurface";
 import { upscaleScale } from "../../upscaling";
@@ -334,6 +334,7 @@ export class ViewRows {
       }
       const component = c.gameObject.getComponent(PostProcessing);
       const post = component?.isActiveAndEnabled ? component : null;
+      if (row < params.fovY.length) params.sharpening[row] = sharpeningOf(post?.enabled ? post : null);
       views.toneCurve[row] = post?.enabled ? (TONE_CURVE[post.toneMapping] ?? TONE_CURVE_NONE) : TONE_CURVE_NONE;
       const exposure = finishExposure(post);
       views.exposure[row] = exposure > 0 || Number.isNaN(exposure) ? exposure : LEAST_EXPOSURE;

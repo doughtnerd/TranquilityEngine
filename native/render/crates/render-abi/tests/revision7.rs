@@ -149,7 +149,9 @@ fn the_view_parameters_are_a_list_of_doubles_and_ids() {
             "preview_level",
             "target_width",
             "target_height",
-            "owner"
+            "owner",
+            // revision 15's
+            "sharpening"
         ]
     );
     let eye = &d.columns[ViewParams::eye.index()];
