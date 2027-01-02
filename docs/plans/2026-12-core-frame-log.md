@@ -3053,3 +3053,5 @@ their own entries above.
   `high` are nearer to each other, but not the same (K140).
 - **A lamp lights a face of the lighting voxels by its mean over the face (K140; 2027-01-02).** By the face's middle alone, `medium` took 39 % too much of the
   lamps along `gi3d`'s side walls. Found by sums on paper, beside `high`, which was right only by where the lamps stand.
+- **Fewer lucky rays are taken for a change of the light (K141; 2027-01-02).** Each such one starts a patch of wall again from the lucky frame. Gentler
+  restarts, a wider band and quicker sums were tried in the simulation first and were no better, or worse.

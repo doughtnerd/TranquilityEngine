@@ -19,7 +19,8 @@
  *   against what the same texels remembered, over the probe and its eight neighbours. How far the nine disagree is the
  *   noise; a gap of their mean past it is a change, and shortens the texels' memory and the pixels' histories at once.
  *   It is tested on this frame's rays (a light switched off) and on a mean over some eight frames, whose noise is a
- *   quarter (one lamp of several, a dimmer). A probe with no neighbour on its surface is held to `GI_PROBE_NOISE`.
+ *   quarter (one lamp of several, a dimmer). What is found starts the light there again from that frame's rays, so a
+ *   lucky ray taken for a change stays on the surface as a smudge (K141): a frame's rays are held to more. A probe with no neighbour on its surface is held to `GI_PROBE_NOISE`.
  */
 import { fl, shaderSource, type ShaderSource } from "../shaderSource/shaderSource";
 
@@ -35,8 +36,10 @@ const GI_GUIDE_AROUND = 0.25;
 const GI_CHANGE_SMOOTHING = 0.125;
 /** How far a single probe's sums lie apart by chance, as a share of its light: what a lone probe's noise is taken as. */
 const GI_PROBE_NOISE = 0.3;
-/** Standard errors of the probes' mean that are chance. */
-const GI_CHANGE_ERRORS = 1.75;
+/** Standard errors of the probes' mean that are chance: in one frame's rays, which every probe asks anew each frame, and
+ *  in the smoothed sums, which change slowly. */
+const GI_CHANGE_ERRORS = 3;
+const GI_SUM_ERRORS = 2;
 
 export const PROBE_MEMORY_RULES: ShaderSource = shaderSource(/* KSL */ `
 CONST(KF, GI_TEXEL_MEMORY) = ${fl(GI_TEXEL_MEMORY)};
@@ -46,6 +49,7 @@ CONST(KF, GI_GUIDE_AROUND) = ${fl(GI_GUIDE_AROUND)};
 CONST(KF, GI_CHANGE_SMOOTHING) = ${fl(GI_CHANGE_SMOOTHING)};
 CONST(KF, GI_PROBE_NOISE) = ${fl(GI_PROBE_NOISE)};
 CONST(KF, GI_CHANGE_ERRORS) = ${fl(GI_CHANGE_ERRORS)};
+CONST(KF, GI_SUM_ERRORS) = ${fl(GI_SUM_ERRORS)};
 
 // The light a texel is guided by: its own, or a share of its brightest neighbour's.
 FN(KF, giGuideLuminance, KF own, KF brightestAround) {
@@ -101,14 +105,20 @@ FN(KF, giLightChange, KF now, KF memory, KV3 squares, KF probes, KB smoothed) {
   VAR(KF, single) = GI_PROBE_NOISE * memory;
   VAR(KF, least) = 0.1;
   VAR(KF, whole) = 0.4;
+  VAR(KF, errors) = GI_CHANGE_ERRORS;
   if (smoothed) {
     single = single * sqrt(GI_CHANGE_SMOOTHING / (2.0 - GI_CHANGE_SMOOTHING));
     least = 0.03;
     whole = 0.12;
+    errors = GI_SUM_ERRORS;
   }
   // The probes' own spread, with one probe's worth of the expected noise beside it.
   VAR(KF, variance) = (spread * probes + single * single) / probes;
-  VAR(KF, chance) = GI_CHANGE_ERRORS * sqrt(variance / probes);
+  VAR(KF, chance) = errors * sqrt(variance / probes);
+  // (luck is a ray that found a lamp: light does not fall by half of itself by it)
+  if (gap < 0.0) {
+    chance = min(chance, memory * 0.5);
+  }
   VAR(KF, beyond) = max(abs(gap) - chance, 0.0);
   if (gap < 0.0) {
     beyond = -beyond;

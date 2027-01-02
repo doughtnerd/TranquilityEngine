@@ -2073,7 +2073,8 @@ const GI_KNOWN_RAYS: f32 = 8.0;
 const GI_GUIDE_AROUND: f32 = 0.25;
 const GI_CHANGE_SMOOTHING: f32 = 0.125;
 const GI_PROBE_NOISE: f32 = 0.3;
-const GI_CHANGE_ERRORS: f32 = 1.75;
+const GI_CHANGE_ERRORS: f32 = 3.0;
+const GI_SUM_ERRORS: f32 = 2.0;
 fn giGuideLuminance(own: f32, brightestAround: f32) -> f32 {
   return max(own, brightestAround * GI_GUIDE_AROUND);
 }
@@ -2108,13 +2109,18 @@ fn giLightChange(now: f32, memory: f32, squares: vec3f, probes: f32, smoothed: b
   var single: f32 = GI_PROBE_NOISE * memory;
   var least: f32 = 0.1;
   var whole: f32 = 0.4;
+  var errors: f32 = GI_CHANGE_ERRORS;
   if (smoothed) {
     single = single * sqrt(GI_CHANGE_SMOOTHING / (2.0 - GI_CHANGE_SMOOTHING));
     least = 0.03;
     whole = 0.12;
+    errors = GI_SUM_ERRORS;
   }
   var variance: f32 = (spread * probes + single * single) / probes;
-  var chance: f32 = GI_CHANGE_ERRORS * sqrt(variance / probes);
+  var chance: f32 = errors * sqrt(variance / probes);
+  if (gap < 0.0) {
+    chance = min(chance, memory * 0.5);
+  }
   var beyond: f32 = max(abs(gap) - chance, 0.0);
   if (gap < 0.0) {
     beyond = -beyond;

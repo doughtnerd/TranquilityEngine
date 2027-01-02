@@ -62,25 +62,25 @@ const PANEL = { y: 3.4, x: [-0.3, 1.1], z: [2.7, 3.7], light: 12 } as const;
 const ROOM = 0.2;
 const onWall = (px: number, py: number): V => [-0.9 + px * PIXEL, TOP - 0.05 - py * PIXEL, 5];
 
-/** Where a ray from the wall ends, and whether that is on the panel. */
-function leaves(o: V, d: V): { distance: number; panel: boolean } {
+/** Where a ray from the wall ends, and whether that is on the panel, which stands along metres to the right. */
+function leaves(o: V, d: V, along: number): { distance: number; panel: boolean } {
   if (d[2] >= 0) return { distance: 0.01, panel: false };
   const t = d[1] > 1e-6 ? (PANEL.y - o[1]) / d[1] : -1;
   const x = o[0] + d[0] * t, z = o[2] + d[2] * t;
-  if (t > 0 && x > PANEL.x[0] && x < PANEL.x[1] && z > PANEL.z[0] && z < PANEL.z[1]) return { distance: t, panel: true };
+  if (t > 0 && x > PANEL.x[0] + along && x < PANEL.x[1] + along && z > PANEL.z[0] && z < PANEL.z[1]) return { distance: t, panel: true };
   const far = Math.min(-10 / d[2], d[1] > 0 ? Math.max(3.5 - o[1], 0.01) / d[1] : -o[1] / Math.min(d[1], -1e-6), 100);
   return { distance: Math.max(far, 0.01), panel: false };
 }
 
 /** Each texel's mean light seen from p, the panel at a share of its light: what no number of rays could better. */
-function everyDirection(p: V, panel: number): { light: number; distance: number }[] {
+function everyDirection(p: V, panel: number, along: number): { light: number; distance: number }[] {
   const steps = 8;
   return TEXELS.map((_, t) => {
     let light = 0, distance = 1e4;
     for (let k = 0; k < steps * steps; k++) {
       const u = (t % N) + ((k % steps) + 0.5) / steps, v = Math.floor(t / N) + (Math.floor(k / steps) + 0.5) / steps;
       const d = [...octDecode((u / N) * 2 - 1, (v / N) * 2 - 1, [0, 0, 0])] as unknown as V;
-      const hit = leaves(p, d);
+      const hit = leaves(p, d, along);
       light += hit.panel ? PANEL.light * panel : ROOM;
       distance = Math.min(distance, hit.distance);
     }
@@ -103,6 +103,8 @@ class Wall {
   readonly pixels: { px: number; py: number; light: number; frames: number; shown: number }[] = [];
   frame = 0;
   panel = 1;
+  /** How far along the ceiling the panel stands, metres. */
+  along = 0;
   /** Whether the probe of a cell lands on this wall this frame, not on something in front of it. */
   onSurface: (cell: number, frame: number) => boolean = () => true;
 
@@ -137,14 +139,14 @@ class Wall {
     const seed = cell * 7919 + frame * 104729;
     const found = TEXELS.map(() => ({ light: 0, rays: 0, distance: 1e4 }));
     const rays = this.rays === "every" ? 0 : this.rays;
-    if (!rays) everyDirection(p, this.panel).forEach((all, t) => (found[t] = { ...all, rays: 1 }));
+    if (!rays) everyDirection(p, this.panel, this.along).forEach((all, t) => (found[t] = { ...all, rays: 1 }));
     for (let r = 0; r < rays; r++) {
       const x = stratum(r, rays, hash((seed * 64 + r) >>> 0));
       let t = cdf.findIndex((c) => x < c);
       if (t < 0) t = faces.lastIndexOf(true);
       const u = hash((seed + r * 3 + 1) >>> 0), v = hash((seed + r * 3 + 2) >>> 0);
       const d = [...octDecode((((t % N) + u) / N) * 2 - 1, ((Math.floor(t / N) + v) / N) * 2 - 1, [0, 0, 0])] as unknown as V;
-      const hit = leaves(p, d);
+      const hit = leaves(p, d, this.along);
       found[t]!.light += hit.panel ? PANEL.light * this.panel : ROOM;
       found[t]!.rays++;
       found[t]!.distance = Math.min(found[t]!.distance, hit.distance);
@@ -329,4 +331,24 @@ describe("a wall beside a small bright panel (K114)", () => {
       }
     }
   }, 60_000);
+
+  it("follows a panel that slides past without smudges (K141)", () => {
+    let jumps = 0, frames = 0;
+    for (const from of [-1.5, 1.5]) for (const seed of [13, 790, 1567]) {
+      const wall = new Wall(32);
+      wall.frame = seed;
+      wall.along = from;
+      wall.run(WARM);
+      let before = wall.pixels.map((s) => level(s.light));
+      for (let k = 1; k <= 180; k++, frames++) {
+        wall.along = from * (1 - k / 90); // a metre a second
+        wall.step();
+        const now = wall.pixels.map((s) => level(s.light));
+        if (now.some((v, i) => Math.abs(v - before[i]!) > 1.5)) jumps++;
+        before = now;
+      }
+    }
+    // A lucky ray taken for a change of the light started a patch again from that frame: in 22 of the 1080.
+    expect(jumps / frames).toBeLessThan(0.01);
+  }, 120_000);
 });
