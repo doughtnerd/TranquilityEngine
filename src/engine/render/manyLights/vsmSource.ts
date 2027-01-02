@@ -34,7 +34,7 @@ import { shaderSource } from "../shaderSource/shaderSource";
 import { vsmWgsl } from "../vsm/layout";
 import { LOCAL_MIPS, PAGE_TEXELS } from "../vsm/pageMath";
 import { VSM_RULES } from "../vsm/rules";
-import { manyLightsMathWgsl, MAX_SAMPLES } from "./sampling";
+import { manyLightsMathWgsl, MAX_SAMPLES, tiledItems } from "./sampling";
 import type { VisibilitySource } from "./visibility";
 
 /** Steps a virtual-map ray takes (§9's budget: "4 steps"). To tune on a GPU. */
@@ -251,10 +251,10 @@ fn main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) grou
   let i = gid.x + gid.y * groups.x * ${WORKGROUP}u;
   let sw = params.sampleWidth;
   let sh = params.sampleHeight;
-  if (i >= sw * sh) {
+  let cell = mlTiled(i, sw);
+  if (cell.x >= sw || cell.y >= sh) {
     return;
   }
-  let cell = vec2u(i % sw, i / sw);
   let px = vec2u(mlSampleOrigin(cell.x, cell.y, params.frame, params.sampleStride));
   let d = textureLoad(depthTex, vec2i(px) + params.origin, 0).r;
   if (mlIsSky(d, params.far)) {
@@ -381,7 +381,7 @@ export class VsmRequests {
       this.kernel.invalidate();
       this.group = this.kernel.group("requests", this.resources);
     }
-    this.dispatches[0]!.items = sampleWidth * sampleHeight;
+    this.dispatches[0]!.items = tiledItems(sampleWidth, sampleHeight);
     this.kernel.encode(encoder, this.group, this.dispatches);
   }
 

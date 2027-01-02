@@ -242,6 +242,8 @@ impl ManyLights {
         let creates = Creates::of(tier.at, self.size, self.rows, self.volume_room);
         let grids = |view: &Lit| Grids::of(view.size(), tier);
         let items = |count: u32| chains::groups(count.div_ceil(64));
+        // (a group is 8 by 8 pixels: `sampling.ts`' `tiledItems`)
+        let tiled = |[width, height]: [u32; 2]| chains::groups(width.div_ceil(8) * height.div_ceil(8));
 
         let chain = chains::choose(Some(&creates));
         let whole = self.views.lit().clone();
@@ -256,24 +258,19 @@ impl ManyLights {
                 6 => chains::groups(grids.coarse[0] * grids.coarse[1] * (layout::GRID_SLICES / layout::GRID_COARSE)),
                 7..=10 => chains::groups(tiles * (layout::GRID_SLICES / 4)),
                 11 => chains::groups(grids.lists[0] * grids.lists[1]),
-                _ => items(grids.samples[0] * grids.samples[1]),
+                _ => tiled(grids.samples),
             }
         });
         if !went {
             return;
         }
         let light = |view: &Lit, kernel: usize| {
-            let samples = grids(view).samples;
-            let [width, height] = view.size();
-            items(if kernel == 0 { samples[0] * samples[1] } else { width * height })
+            tiled(if kernel == 0 { grids(view).samples } else { view.size() })
         };
         let Some(rays) = self.rays(tier, &creates, setup, light) else { return };
         let mut plan = Plan { tier, creates, rays, volume: false };
         if rays.maps {
-            let samples = |view: &Lit, _| {
-                let [width, height] = grids(view).samples;
-                items(width * height)
-            };
+            let samples = |view: &Lit, _| tiled(grids(view).samples);
             // (rays whose samples asked for nothing read what other readers asked for, or go on)
             let _ = declare_chain(&mut self.ask, &chains::ask(Some(&creates)), self.views.lit(), setup, samples);
         }

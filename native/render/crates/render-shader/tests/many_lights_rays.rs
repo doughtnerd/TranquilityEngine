@@ -86,9 +86,15 @@ fn traced(x: f32, away: Option<f32>, radius: f32, solid: bool) -> (u32, bool) {
     });
     // the sample in the middle
     let at = SIDE / 4 * (SIDE / 2) + SIDE / 4;
-    kernel.call("main", &[at as u32, 0, 0, 4, 1, 1]);
+    kernel.call("main", &[tiled([SIDE / 4; 2], SIDE / 2), 0, 0, 4, 1, 1]);
     let sample = word(kernel.held("samples")[2 * at]);
     (sample >> 24 & 7, sample >> 27 & 1 == 1)
+}
+
+/// The item of a dispatch over pixels `side` across that `pixel` is: groups of 8 by 8 (`mlTiled`).
+fn tiled(pixel: [usize; 2], side: usize) -> u32 {
+    let [x, y] = pixel;
+    ((y / 8 * side.div_ceil(8) + x / 8) * 64 + y % 8 * 8 + x % 8) as u32
 }
 
 #[test]

@@ -135,7 +135,7 @@ describe("the sampling kernel", () => {
     const enc = gpu.encoder();
     sampling.encode(enc, inputs, 854, 480);
     expect(gpu.made.length).toBe(made);
-    expect(enc.log).toEqual(["begin", "pipeline main", "group", `dispatch ${Math.ceil((854 * 480) / 64)} 1`, "end"]);
+    expect(enc.log).toEqual(["begin", "pipeline main", "group", `dispatch ${Math.ceil(854 / 8) * Math.ceil(480 / 8)} 1`, "end"]);
     expect(gpu.groups.at(-1)!.entries.map((e) => e.binding)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
     sampling.encode(gpu.encoder(), { ...inputs, version: 2 }, 854, 480);
     expect(gpu.made.slice(made)).toEqual(["createBindGroup"]);

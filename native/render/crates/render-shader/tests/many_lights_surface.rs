@@ -321,8 +321,8 @@ fn one_light_is_as_bright_by_the_pass_as_by_the_loop() {
             }
             .map(f32::to_bits)
         });
-        // (the pixel's own number of the kernel's one row of groups)
-        kernel.call("main", &[pixel as u32, 0, 0, 24, 1, 1]);
+        // (the pixel at 7, 5 is in the first group of 8 by 8)
+        kernel.call("main", &[5 * 8 + 7, 0, 0, 24, 1, 1]);
         let raw: Vec<u32> = kernel.held("raw")[pixel * 4..][..4].iter().map(|&value| word(value)).collect();
         let by_pass: Vec<f32> = raw.iter().flat_map(|&pair| [of_half(pair as u16), of_half((pair >> 16) as u16)]).collect();
         for (pass, one) in by_pass.iter().zip(by_loop) {

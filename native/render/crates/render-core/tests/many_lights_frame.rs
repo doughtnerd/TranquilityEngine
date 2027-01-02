@@ -206,10 +206,10 @@ fn a_frame_chooses_traces_lights_and_filters_before_the_first_lit_surface() {
     assert_eq!(frame.turns(&[GEOMETRY, CHOOSE, LIGHT, VOLUME, LAY, COLOUR]), [GEOMETRY, CHOOSE, LIGHT, LAY, COLOUR]);
     // the depth chain's six levels, the coarse grid, the grid in four, the tiles' lists, the samples
     let over = |count: u32| [count, 1, 1];
-    let chosen: Vec<_> = [3840, 960, 240, 60, 15, 4, 24, 1920, 1920, 1920, 1920, 3600, 900].map(over).into();
+    let chosen: Vec<_> = [3840, 960, 240, 60, 15, 4, 24, 1920, 1920, 1920, 1920, 3600, 920].map(over).into();
     assert_eq!(groups(frame.compute(CHOOSE)), chosen);
-    // a ray a sample, then each pixel's light and the filter's two steps
-    assert_eq!(frame.groups_of(LIGHT), [900, 3600, 3600, 3600].map(over));
+    // (in groups of 8 by 8: 40 by 23 of the 320 by 180 samples) a ray a sample, then each pixel's light and the filter's two steps
+    assert_eq!(frame.groups_of(LIGHT), [920, 3600, 3600, 3600].map(over));
     assert_eq!(lit.blocks(&frame), [[0, 0, 640, 360, 0, 0, FAR.to_bits()]]);
 }
 

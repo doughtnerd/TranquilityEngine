@@ -204,7 +204,15 @@ impl Filter {
             kernel.bind("historyOut", colour);
             kernel.bind("geometryIn", geometry.clone());
             kernel.bind("geometryOut", geometry);
-            kernel.call("temporal", &[i as u32, 0, 0, 3, 1, 1]);
+            // (the entry, but for its barrier: what the pixel's group shares, then the pixel)
+            let corner = [x, y].map(|at| (at / 8 * 8) as u32).map(|at| at.wrapping_sub(2));
+            for name in ["nearDiffuse", "nearSpecular", "nearSurface"] {
+                kernel.bind(name, vec![0; 144 * 4]);
+            }
+            for near in 0..144 {
+                kernel.call("mlLoadNear", &[corner[0], corner[1], near]);
+            }
+            kernel.call("temporalAt", &[x as u32, y as u32, corner[0], corner[1]]);
             let words = |name: &str, n: usize| kernel.held(name)[i * n..][..n].iter().map(|&v| word(v)).collect::<Vec<_>>();
             (i, (words("historyOut", 4), words("geometryOut", 2)))
         });
@@ -214,6 +222,23 @@ impl Filter {
         self.history.extend(kept);
         self.frame += 1;
         light
+    }
+}
+
+/// A dispatch's groups of 8 by 8 cover every pixel once, a group's all in its own tile, whatever the picture's sides.
+#[test]
+fn a_dispatch_covers_every_pixel_once_in_tiles() {
+    let mut kernel = Evaluator::new(&text_of("SAMPLING"));
+    for [width, height] in [[16usize, 8], [21, 13], [5, 20]] {
+        let mut seen = vec![0; width * height];
+        for item in 0..width.div_ceil(8) * height.div_ceil(8) * 64 {
+            let at: Vec<usize> = kernel.call("mlTiled", &[item as u32, width as u32]).into_iter().map(|v| word(v) as usize).collect();
+            assert_eq!([at[0] / 8, at[1] / 8], [item / 64 % width.div_ceil(8), item / 64 / width.div_ceil(8)]);
+            if at[0] < width && at[1] < height {
+                seen[at[1] * width + at[0]] += 1;
+            }
+        }
+        assert_eq!(seen, vec![1; width * height], "{width} by {height}");
     }
 }
 

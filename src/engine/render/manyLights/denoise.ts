@@ -79,7 +79,7 @@ import { shaderSource } from "../shaderSource/shaderSource";
 import { MAX_CHANGES } from "./layout";
 import { BABYLON_MINIMUM_VARIANCE } from "./lightEval";
 import { LIGHTING_RECORDS_WGSL } from "./lightingRecords";
-import { manyLightsMathWgsl, SURFACE_WGSL } from "./sampling";
+import { manyLightsMathWgsl, SURFACE_WGSL, tiledItems } from "./sampling";
 
 /** The longest history, frames. */
 export const MAX_HISTORY = 32;
@@ -532,15 +532,47 @@ fn highlightBefore(px: vec2u, s: MlSurface, at: vec2f, clip: vec4f, distance: f3
   return out;
 }
 
-@compute @workgroup_size(${WORKGROUP})
-fn temporal(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) groups: vec3u) {
-  let i = gid.x + gid.y * groups.x * ${WORKGROUP}u;
-  let w = u32(params.size.x);
-  let h = u32(params.size.y);
-  if (i >= w * h) {
+// This frame's light a group's 8 x 8 pixels look at, each read once: theirs and two pixels' around them. The diffuse
+// (YCoCg) and its confidence (under 0: none there), the specular and how far off its lamp is, the normal and the depth.
+var<workgroup> nearDiffuse: array<vec4f, 144>;
+var<workgroup> nearSpecular: array<vec4f, 144>;
+var<workgroup> nearSurface: array<vec4f, 144>;
+
+// corner: the first of them.
+fn mlLoadNear(corner: vec2i, k: u32) {
+  let q = corner + vec2i(vec2u(k % 12u, k / 12u));
+  nearDiffuse[k] = vec4f(0.0, 0.0, 0.0, -1.0);
+  if (q.x < 0 || q.y < 0 || q.x >= i32(params.size.x) || q.y >= i32(params.size.y)) {
     return;
   }
-  let px = vec2u(i % w, i / w);
+  let l = mlUnpackRaw(raw[u32(q.y) * u32(params.size.x) + u32(q.x)]);
+  if (l.confidence < 0.0) {
+    return;
+  }
+  let n = textureLoad(normalTex, q + params.origin, 0).xyz;
+  nearDiffuse[k] = vec4f(mlToYCoCg(l.diffuse), l.confidence);
+  nearSpecular[k] = vec4f(l.specular, l.distance);
+  nearSurface[k] = vec4f(n / max(length(n), 1e-6), textureLoad(depthTex, q + params.origin, 0).r);
+}
+
+@compute @workgroup_size(${WORKGROUP})
+fn temporal(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) groups: vec3u, @builtin(local_invocation_index) lid: u32) {
+  let w = u32(params.size.x);
+  let item = gid.x + gid.y * groups.x * ${WORKGROUP}u;
+  let px = mlTiled(item, w);
+  let corner = vec2i(mlTiled(item - lid, w)) - vec2i(2);
+  for (var k = lid; k < 144u; k = k + ${WORKGROUP}u) {
+    mlLoadNear(corner, k);
+  }
+  workgroupBarrier();
+  if (px.x < w && px.y < u32(params.size.y)) {
+    temporalAt(px, corner);
+  }
+}
+
+fn temporalAt(px: vec2u, corner: vec2i) {
+  let w = u32(params.size.x);
+  let i = px.x + px.y * w;
   let s = mlSurfaceAt(px);
   if (s.sky) {
     historyOut[i] = vec4u(0u);
@@ -563,24 +595,22 @@ fn temporal(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) 
   var reach = 0.0;
   for (var dy = -2; dy <= 2; dy = dy + 1) {
     for (var dx = (dy & 1) - 2; dx <= 2; dx = dx + 2) {
-      let q = vec2i(px) + vec2i(dx, dy);
-      if (q.x < 0 || q.y < 0 || q.x >= i32(w) || q.y >= i32(h)) {
+      let q = vec2i(px) + vec2i(dx, dy) - corner;
+      let k = q.x + q.y * 12;
+      let d = nearDiffuse[k];
+      if (d.a < 0.0 || !mlHistoryTapValid(s.depth, nearSurface[k].w, s.normal, nearSurface[k].xyz)) {
         continue;
       }
-      let l = mlUnpackRaw(raw[u32(q.y) * w + u32(q.x)]);
-      if (l.confidence < 0.0 || !sameSurface(q, s)) {
-        continue;
-      }
-      let d = mlToYCoCg(l.diffuse);
-      let sp = mlToYCoCg(l.specular / env);
-      m1d = m1d + d;
-      m2d = m2d + d * d;
+      let l = nearSpecular[k];
+      let sp = mlToYCoCg(l.rgb / env);
+      m1d = m1d + d.rgb;
+      m2d = m2d + d.rgb * d.rgb;
       m1s = m1s + sp;
       m2s = m2s + sp * sp;
       count = count + 1.0;
-      let part = mlLuminance(l.specular);
+      let part = mlLuminance(l.rgb);
       shine = shine + part;
-      reach = reach + part * l.distance;
+      reach = reach + part * l.a;
     }
   }
   let inv = 1.0 / max(count, 1.0);
@@ -680,15 +710,30 @@ fn temporal(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) 
   geometryOut[i] = packGeometry(MlGeometry(s.depth, diffuseNoise, specularNoise, nw));
 }
 
+// The luminance a group's 8 x 8 pixels kept, and a pixel's around them; under 0: none there.
+var<workgroup> nearLuminance: array<f32, 100>;
+
 @compute @workgroup_size(${WORKGROUP})
-fn spatial(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) groups: vec3u) {
-  let i = gid.x + gid.y * groups.x * ${WORKGROUP}u;
+fn spatial(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) groups: vec3u, @builtin(local_invocation_index) lid: u32) {
   let w = u32(params.size.x);
   let h = u32(params.size.y);
-  if (i >= w * h) {
+  let item = gid.x + gid.y * groups.x * ${WORKGROUP}u;
+  let px = mlTiled(item, w);
+  let corner = vec2i(mlTiled(item - lid, w)) - vec2i(1);
+  for (var k = lid; k < 100u; k = k + ${WORKGROUP}u) {
+    let q = corner + vec2i(vec2u(k % 10u, k / 10u));
+    var y = -1.0;
+    if (q.x >= 0 && q.y >= 0 && q.x < i32(w) && q.y < i32(h)) {
+      let l = mlUnpackKept(historyOut[u32(q.y) * w + u32(q.x)]);
+      y = mlLuminance(l.diffuse + l.specular);
+    }
+    nearLuminance[k] = y;
+  }
+  workgroupBarrier();
+  if (px.x >= w || px.y >= h) {
     return;
   }
-  let px = vec2u(i % w, i / w);
+  let i = px.x + px.y * w;
   let s = mlSurfaceAt(px);
   if (s.sky) {
     textureStore(diffuseOut, vec2i(px), vec4f(0.0, 0.0, 0.0, 1.0));
@@ -704,12 +749,11 @@ fn spatial(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) g
   var n = 0.0;
   for (var dy = -1; dy <= 1; dy = dy + 1) {
     for (var dx = -1; dx <= 1; dx = dx + 1) {
-      let q = vec2i(px) + vec2i(dx, dy);
-      if (q.x < 0 || q.y < 0 || q.x >= i32(w) || q.y >= i32(h)) {
+      let q = vec2i(px) + vec2i(dx, dy) - corner;
+      let y = nearLuminance[q.x + q.y * 10];
+      if (y < 0.0) {
         continue;
       }
-      let l = mlUnpackKept(historyOut[u32(q.y) * w + u32(q.x)]);
-      let y = mlLuminance(l.diffuse + l.specular);
       m1 = m1 + y;
       m2 = m2 + y * y;
       n = n + 1.0;
@@ -855,7 +899,7 @@ export class Denoise {
       this.groups[0] = this.kernel.group("even", this.resources[0]!);
       this.groups[1] = this.kernel.group("odd", this.resources[1]!);
     }
-    this.dispatches[0]!.items = this.dispatches[1]!.items = width * height;
+    this.dispatches[0]!.items = this.dispatches[1]!.items = tiledItems(width, height);
     this.kernel.encode(encoder, this.groups[this.frame & 1], this.dispatches);
     this.frame++;
   }

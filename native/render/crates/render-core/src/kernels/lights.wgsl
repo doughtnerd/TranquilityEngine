@@ -1149,6 +1149,11 @@ fn mlAreaPoint(shape: f32, center: vec3f, halfX: vec3f, halfY: vec3f, uv: vec2f)
   }
   return center + x * a + y * b + z * along;
 }
+fn mlTiled(item: u32, side: u32) -> vec2u {
+  let across = (side + 7u) / 8u;
+  let tile = item / 64u;
+  return vec2u(tile % across, tile / across) * 8u + vec2u(item % 8u, item % 64u / 8u);
+}
 fn mycoCookieSpotUv(local: vec3f, tanHalfAngle: f32) -> vec2f {
   if (local.z <= 0.0) {
     return vec2f(-1.0);
@@ -1429,10 +1434,10 @@ fn main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) grou
   let i = gid.x + gid.y * groups.x * 64u;
   let sw = params.sampleWidth;
   let sh = params.sampleHeight;
-  if (i >= sw * sh) {
+  let cell = mlTiled(i, sw);
+  if (cell.x >= sw || cell.y >= sh) {
     return;
   }
-  let cell = vec2u(i % sw, i / sw);
   let n = min(params.samples, ML_MAX_SAMPLES);
   let px = vec2u(mlSampleOrigin(cell.x, cell.y, params.frame, params.sampleStride));
   let s = mlSurfaceAt(px);
@@ -1712,10 +1717,10 @@ fn main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) grou
   let i = gid.x + gid.y * groups.x * 64u;
   let sw = params.sampleWidth;
   let sh = params.sampleHeight;
-  if (i >= sw * sh) {
+  let cell = mlTiled(i, sw);
+  if (cell.x >= sw || cell.y >= sh) {
     return;
   }
-  let cell = vec2u(i % sw, i / sw);
   let px = vec2u(mlSampleOrigin(cell.x, cell.y, params.frame, params.sampleStride));
   let n = min(params.samples, 4u);
   let d = textureLoad(depthTex, vec2i(px) + params.origin, 0).r;
@@ -1912,12 +1917,12 @@ fn cellAgreement(c: vec2i, s: MlSurface) -> f32 {
 }
 @compute @workgroup_size(64)
 fn main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) groups: vec3u) {
-  let i = gid.x + gid.y * groups.x * 64u;
   let w = u32(params.size.x);
-  if (i >= w * u32(params.size.y)) {
+  let px = mlTiled(gid.x + gid.y * groups.x * 64u, w);
+  if (px.x >= w || px.y >= u32(params.size.y)) {
     return;
   }
-  let px = vec2u(i % w, i / w);
+  let i = px.x + px.y * w;
   let s = mlSurfaceAt(px);
   if (s.sky) {
     raw[i] = mlPackRaw(MlRaw(vec3f(0.0), vec3f(0.0), 1.0, 1.0, 0.0));
@@ -2390,15 +2395,41 @@ fn highlightBefore(px: vec2u, s: MlSurface, at: vec2f, clip: vec4f, distance: f3
   out.most = mlSharpFrames(mlReadBlur(out.at), mlHighlightRadius(s.roughness, image, length(s.position), 2.0 * abs(params.projectY) / params.size.y));
   return out;
 }
-@compute @workgroup_size(64)
-fn temporal(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) groups: vec3u) {
-  let i = gid.x + gid.y * groups.x * 64u;
-  let w = u32(params.size.x);
-  let h = u32(params.size.y);
-  if (i >= w * h) {
+var<workgroup> nearDiffuse: array<vec4f, 144>;
+var<workgroup> nearSpecular: array<vec4f, 144>;
+var<workgroup> nearSurface: array<vec4f, 144>;
+fn mlLoadNear(corner: vec2i, k: u32) {
+  let q = corner + vec2i(vec2u(k % 12u, k / 12u));
+  nearDiffuse[k] = vec4f(0.0, 0.0, 0.0, -1.0);
+  if (q.x < 0 || q.y < 0 || q.x >= i32(params.size.x) || q.y >= i32(params.size.y)) {
     return;
   }
-  let px = vec2u(i % w, i / w);
+  let l = mlUnpackRaw(raw[u32(q.y) * u32(params.size.x) + u32(q.x)]);
+  if (l.confidence < 0.0) {
+    return;
+  }
+  let n = textureLoad(normalTex, q + params.origin, 0).xyz;
+  nearDiffuse[k] = vec4f(mlToYCoCg(l.diffuse), l.confidence);
+  nearSpecular[k] = vec4f(l.specular, l.distance);
+  nearSurface[k] = vec4f(n / max(length(n), 1e-6), textureLoad(depthTex, q + params.origin, 0).r);
+}
+@compute @workgroup_size(64)
+fn temporal(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) groups: vec3u, @builtin(local_invocation_index) lid: u32) {
+  let w = u32(params.size.x);
+  let item = gid.x + gid.y * groups.x * 64u;
+  let px = mlTiled(item, w);
+  let corner = vec2i(mlTiled(item - lid, w)) - vec2i(2);
+  for (var k = lid; k < 144u; k = k + 64u) {
+    mlLoadNear(corner, k);
+  }
+  workgroupBarrier();
+  if (px.x < w && px.y < u32(params.size.y)) {
+    temporalAt(px, corner);
+  }
+}
+fn temporalAt(px: vec2u, corner: vec2i) {
+  let w = u32(params.size.x);
+  let i = px.x + px.y * w;
   let s = mlSurfaceAt(px);
   if (s.sky) {
     historyOut[i] = vec4u(0u);
@@ -2417,24 +2448,22 @@ fn temporal(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) 
   var reach = 0.0;
   for (var dy = -2; dy <= 2; dy = dy + 1) {
     for (var dx = (dy & 1) - 2; dx <= 2; dx = dx + 2) {
-      let q = vec2i(px) + vec2i(dx, dy);
-      if (q.x < 0 || q.y < 0 || q.x >= i32(w) || q.y >= i32(h)) {
+      let q = vec2i(px) + vec2i(dx, dy) - corner;
+      let k = q.x + q.y * 12;
+      let d = nearDiffuse[k];
+      if (d.a < 0.0 || !mlHistoryTapValid(s.depth, nearSurface[k].w, s.normal, nearSurface[k].xyz)) {
         continue;
       }
-      let l = mlUnpackRaw(raw[u32(q.y) * w + u32(q.x)]);
-      if (l.confidence < 0.0 || !sameSurface(q, s)) {
-        continue;
-      }
-      let d = mlToYCoCg(l.diffuse);
-      let sp = mlToYCoCg(l.specular / env);
-      m1d = m1d + d;
-      m2d = m2d + d * d;
+      let l = nearSpecular[k];
+      let sp = mlToYCoCg(l.rgb / env);
+      m1d = m1d + d.rgb;
+      m2d = m2d + d.rgb * d.rgb;
       m1s = m1s + sp;
       m2s = m2s + sp * sp;
       count = count + 1.0;
-      let part = mlLuminance(l.specular);
+      let part = mlLuminance(l.rgb);
       shine = shine + part;
-      reach = reach + part * l.distance;
+      reach = reach + part * l.a;
     }
   }
   let inv = 1.0 / max(count, 1.0);
@@ -2525,15 +2554,28 @@ fn temporal(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) 
   historyOut[i] = mlPackKept(out);
   geometryOut[i] = packGeometry(MlGeometry(s.depth, diffuseNoise, specularNoise, nw));
 }
+var<workgroup> nearLuminance: array<f32, 100>;
 @compute @workgroup_size(64)
-fn spatial(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) groups: vec3u) {
-  let i = gid.x + gid.y * groups.x * 64u;
+fn spatial(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) groups: vec3u, @builtin(local_invocation_index) lid: u32) {
   let w = u32(params.size.x);
   let h = u32(params.size.y);
-  if (i >= w * h) {
+  let item = gid.x + gid.y * groups.x * 64u;
+  let px = mlTiled(item, w);
+  let corner = vec2i(mlTiled(item - lid, w)) - vec2i(1);
+  for (var k = lid; k < 100u; k = k + 64u) {
+    let q = corner + vec2i(vec2u(k % 10u, k / 10u));
+    var y = -1.0;
+    if (q.x >= 0 && q.y >= 0 && q.x < i32(w) && q.y < i32(h)) {
+      let l = mlUnpackKept(historyOut[u32(q.y) * w + u32(q.x)]);
+      y = mlLuminance(l.diffuse + l.specular);
+    }
+    nearLuminance[k] = y;
+  }
+  workgroupBarrier();
+  if (px.x >= w || px.y >= h) {
     return;
   }
-  let px = vec2u(i % w, i / w);
+  let i = px.x + px.y * w;
   let s = mlSurfaceAt(px);
   if (s.sky) {
     textureStore(diffuseOut, vec2i(px), vec4f(0.0, 0.0, 0.0, 1.0));
@@ -2548,12 +2590,11 @@ fn spatial(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) g
   var n = 0.0;
   for (var dy = -1; dy <= 1; dy = dy + 1) {
     for (var dx = -1; dx <= 1; dx = dx + 1) {
-      let q = vec2i(px) + vec2i(dx, dy);
-      if (q.x < 0 || q.y < 0 || q.x >= i32(w) || q.y >= i32(h)) {
+      let q = vec2i(px) + vec2i(dx, dy) - corner;
+      let y = nearLuminance[q.x + q.y * 10];
+      if (y < 0.0) {
         continue;
       }
-      let l = mlUnpackKept(historyOut[u32(q.y) * w + u32(q.x)]);
-      let y = mlLuminance(l.diffuse + l.specular);
       m1 = m1 + y;
       m2 = m2 + y * y;
       n = n + 1.0;
@@ -3882,10 +3923,10 @@ fn main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) grou
   let i = gid.x + gid.y * groups.x * 64u;
   let sw = params.sampleWidth;
   let sh = params.sampleHeight;
-  if (i >= sw * sh) {
+  let cell = mlTiled(i, sw);
+  if (cell.x >= sw || cell.y >= sh) {
     return;
   }
-  let cell = vec2u(i % sw, i / sw);
   let px = vec2u(mlSampleOrigin(cell.x, cell.y, params.frame, params.sampleStride));
   let d = textureLoad(depthTex, vec2i(px) + params.origin, 0).r;
   if (mlIsSky(d, params.far)) {

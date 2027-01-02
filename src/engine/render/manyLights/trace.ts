@@ -38,7 +38,7 @@ import type { GpuEncoder } from "../gpuKernels/commands";
 import { GpuKernel, type GpuBinding, type GpuBuffer, type GpuDevice, type GpuKernelSpec } from "../gpuKernels/webgpu";
 import { shaderSource } from "../shaderSource/shaderSource";
 import { CHAIN_LEVELS } from "./depthChain";
-import { manyLightsMathWgsl, MAX_SAMPLES } from "./sampling";
+import { manyLightsMathWgsl, MAX_SAMPLES, tiledItems } from "./sampling";
 import { DISTANCE_FIELD_STUB, VIRTUAL_MAP_STUB, visibilityWgsl, type VisibilitySource, type VisibilitySources } from "./visibility";
 import { DISTANCE_FIELD_SOURCE, pushFieldResources, type TraceDistanceField } from "./sdfSource";
 import { VIRTUAL_MAP_SOURCE } from "./vsmSource";
@@ -233,10 +233,10 @@ fn main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) grou
   let i = gid.x + gid.y * groups.x * ${WORKGROUP}u;
   let sw = params.sampleWidth;
   let sh = params.sampleHeight;
-  if (i >= sw * sh) {
+  let cell = mlTiled(i, sw);
+  if (cell.x >= sw || cell.y >= sh) {
     return;
   }
-  let cell = vec2u(i % sw, i / sw);
   let px = vec2u(mlSampleOrigin(cell.x, cell.y, params.frame, params.sampleStride));
   let n = min(params.samples, ${MAX_SAMPLES}u);
   let d = textureLoad(depthTex, vec2i(px) + params.origin, 0).r;
@@ -461,7 +461,7 @@ export class Trace {
       kernel.invalidate();
       this.groups[v] = kernel.group("trace", this.resources);
     }
-    this.dispatches[0]!.items = sampleWidth * sampleHeight;
+    this.dispatches[0]!.items = tiledItems(sampleWidth, sampleHeight);
     kernel.encode(encoder, this.groups[v], this.dispatches);
   }
 

@@ -37,7 +37,7 @@ import { GpuKernel, type GpuBuffer, type GpuDevice, type GpuKernelSpec } from ".
 import { shaderSource } from "../shaderSource/shaderSource";
 import { LIGHT_COOKIES } from "./lightEval";
 import { LIGHTING_RECORDS_WGSL } from "./lightingRecords";
-import { COOKIE_WGSL, cookieBindingsWgsl, manyLightsMathWgsl, MAX_SAMPLES, SURFACE_WGSL } from "./sampling";
+import { COOKIE_WGSL, cookieBindingsWgsl, manyLightsMathWgsl, MAX_SAMPLES, SURFACE_WGSL, tiledItems } from "./sampling";
 
 /** Bytes of a pixel's raw lighting. */
 export const RAW_BYTES = 16;
@@ -155,12 +155,12 @@ fn cellAgreement(c: vec2i, s: MlSurface) -> f32 {
 
 @compute @workgroup_size(${WORKGROUP})
 fn main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) groups: vec3u) {
-  let i = gid.x + gid.y * groups.x * ${WORKGROUP}u;
   let w = u32(params.size.x);
-  if (i >= w * u32(params.size.y)) {
+  let px = mlTiled(gid.x + gid.y * groups.x * ${WORKGROUP}u, w);
+  if (px.x >= w || px.y >= u32(params.size.y)) {
     return;
   }
-  let px = vec2u(i % w, i / w);
+  let i = px.x + px.y * w;
   let s = mlSurfaceAt(px);
   if (s.sky) {
     raw[i] = mlPackRaw(MlRaw(vec3f(0.0), vec3f(0.0), 1.0, 1.0, 0.0));
@@ -354,7 +354,7 @@ export class Shade {
       this.kernel.invalidate();
       this.group = this.kernel.group("shade", this.resources);
     }
-    this.dispatches[0]!.items = width * height;
+    this.dispatches[0]!.items = tiledItems(width, height);
     this.kernel.encode(encoder, this.group, this.dispatches);
   }
 

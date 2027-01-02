@@ -69,9 +69,26 @@ FN(KF, mlReflectance90, KV3 f0) {
 `,
 );
 
+/**
+ * WGSL: the pixel of a dispatch's item: a group of 64 is 8 × 8 pixels, and not 64 in a row, so that it reads the same
+ * texels and can share what it read. An item may be past the side or the last row (`tiledItems`).
+ */
+const TILED_WGSL = /* wgsl */ `
+fn mlTiled(item: u32, side: u32) -> vec2u {
+  let across = (side + 7u) / 8u;
+  let tile = item / 64u;
+  return vec2u(tile % across, tile / across) * 8u + vec2u(item % 8u, item % 64u / 8u);
+}
+`;
+
+/** The items of a dispatch over `width × height` pixels in groups of 8 × 8 (`mlTiled`). */
+export function tiledItems(width: number, height: number): number {
+  return Math.ceil(width / 8) * Math.ceil(height / 8) * 64;
+}
+
 /** The KSL every surface kernel includes once (sampling, trace, shade, denoise). */
 export function manyLightsMathWgsl(): string {
-  return [manyLightsWgsl(), GRID_MATH.text("wgsl"), CHAIN_MATH.text("wgsl"), SAMPLE_PIXELS.text("wgsl"), BLUE_NOISE.text("wgsl"), LIGHT_EVAL.text("wgsl")].join("\n");
+  return [manyLightsWgsl(), GRID_MATH.text("wgsl"), CHAIN_MATH.text("wgsl"), SAMPLE_PIXELS.text("wgsl"), BLUE_NOISE.text("wgsl"), LIGHT_EVAL.text("wgsl"), TILED_WGSL].join("\n");
 }
 
 /**
@@ -260,10 +277,10 @@ fn main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) grou
   let i = gid.x + gid.y * groups.x * ${WORKGROUP}u;
   let sw = params.sampleWidth;
   let sh = params.sampleHeight;
-  if (i >= sw * sh) {
+  let cell = mlTiled(i, sw);
+  if (cell.x >= sw || cell.y >= sh) {
     return;
   }
-  let cell = vec2u(i % sw, i / sw);
   let n = min(params.samples, ML_MAX_SAMPLES);
   let px = vec2u(mlSampleOrigin(cell.x, cell.y, params.frame, params.sampleStride));
   let s = mlSurfaceAt(px);
@@ -424,7 +441,7 @@ export class Sampling {
       this.kernel.invalidate();
       this.group = this.kernel.group("sampling", this.resources);
     }
-    this.dispatches[0]!.items = sampleWidth * sampleHeight;
+    this.dispatches[0]!.items = tiledItems(sampleWidth, sampleHeight);
     this.kernel.encode(encoder, this.group, this.dispatches);
   }
 
