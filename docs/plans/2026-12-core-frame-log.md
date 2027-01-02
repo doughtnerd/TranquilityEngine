@@ -3082,3 +3082,9 @@ their own entries above.
   once. It now fades as well, over two frames of history at least. A lamp that goes out is gone in about a quarter of a second, not in two frames; the
   test that asked for the latter asks for the former now, and a new one holds the steepest step on the wall. Checks: 176 Vitest tests, 50 Rust tests, one
   typecheck, `--check`, 21 GI kernels through Tint, no messages.
+- **The gather as Lumen does it, to be measured against K143's (2027-01-02).** The owner: take Unreal's way where there is one, and compare both at the same
+  quality level. Epic's slides (Wright 2021 s. 43–64, 98–100; Wright, Narkowicz and Kelly 2022 p. 166) have no memory in the probes and no test for
+  a light that changed: each direction that can light the surface gets a ray each frame, spare ones go four at a time to the brightest, three passes of the
+  probe filter with the hit distance clamped, and a flat mean of ten frames. Built so; the places of probes and rays step evenly over the frames, which
+  took a third of the noise. In the simulation: after anti-aliasing 0.86 of a level of unrest at 64 rays and 1.7 at 32 (0.7 to 0.8 before), a lamp out
+  fades evenly. Checks: 174 Vitest tests, 51 Rust tests, one typecheck, `--check`, 23 GI kernels through Tint, no messages. The laptop decides.
