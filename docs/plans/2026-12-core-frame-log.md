@@ -3070,3 +3070,5 @@ their own entries above.
 - **K141's second fix shipped (2027-01-02)**, after the checks it can affect (the owner: "Just run affected checks"): the `gi` folder and the generated
   kernels (174 Vitest tests), the GI tests of `render-core` and `render-shader` (50), one typecheck, `--check`, and the 21 GI kernels through Tint, no
   messages.
+- **The laptop's run of K141 (2027-01-02, `92748fb45`): the smudge is gone.** `gi-panel` and `gi-still` at `medium`, no page errors. Cut out at full size
+  and 15 pictures a second, the strip under the ceiling jumps by 2.1 of 255 at most, by 15.6 in the recording before the fixes.
