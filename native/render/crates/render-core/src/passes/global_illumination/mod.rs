@@ -536,13 +536,19 @@ pub(super) fn execute<D: Device>(
     if run.has(state.copies) && state.of_world.ran() && state.publish(frame).is_err() {
         return Status::Device;
     }
+    // (asked before the chain runs: what it ran with once is new no more, whoever has yet to write it)
+    if state.of_views.is_new(frame.graph, chains::LAY, 0) {
+        state.lay.forget();
+    }
+    if state.of_views.is_new(frame.graph, chains::LEVELS, 0) {
+        state.levels_sent.forget();
+    }
     let status = state.gather(run, frame);
     if status != Status::Ok {
         return status;
     }
     let attached = if run.first && asked(frame.frame) { state.lay.attach(frame.device) } else { Ok(()) };
-    let kept = !state.of_views.is_new(frame.graph, chains::LAY, 0);
-    let lit = (state.of_views.ran(), kept);
+    let lit = state.of_views.ran();
     match attached.and_then(|()| state.lay.execute(&state.views, lit, run, frame)) {
         Ok(()) => Status::Ok,
         Err(_) => Status::Device,
@@ -559,8 +565,7 @@ pub(super) fn execute_keep<D: Device>(
         return Status::Ok;
     }
     if let Some(buffer) = frame.graph.buffer(chains::LEVELS) {
-        let kept = !state.of_views.is_new(frame.graph, chains::LEVELS, 0);
-        if state.levels_sent.write(frame.device, buffer, kept, &state.levels).is_err() {
+        if state.levels_sent.write(frame.device, buffer, true, &state.levels).is_err() {
             return Status::Device;
         }
     }

@@ -3024,3 +3024,8 @@ their own entries above.
   without it: what is left is nearly all the surfaces' own grain, which the core's TAA (D10′) is to take. The room ran at 56 frames a
   second while it was watched, where it had run at 60 before: the fog's price is one of the speed runs' questions. The full checks at
   that commit: 2,618 Rust tests, 1,412 modules and the 84 kernels through Chromium's compiler, and everything else but the allocation test above.
+- **K135: bounced light did not come back after its setting was switched off and on (2027-01-02).** Seen on the laptop at `a3c4c7fa9` by a run that
+  switches each setting in the ball room (the run before it set the text "off", which is true as a switch, and tested nothing). The new buffer that says
+  where a view's gathered light is laid was never written: whether it was new was asked after the chain had used it. Two lessons. `is_new` is to be
+  asked before the chain that owns the buffer runs. And the test of fault K106 watched the merges and the probes, not what the light is finally drawn
+  with: a test that "it comes back" compares what every buffer holds with what it held before, which found this at once.

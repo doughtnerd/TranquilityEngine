@@ -437,6 +437,45 @@ fn it_comes_back_whenever_it_is_switched_on() {
     }
 }
 
+/// What the blocks of the buffer `name` hold that a pass of this frame reads: the pass that lays the light, or the keeping.
+fn blocks(lit: &Lit, frame: &Frame, name: &str) -> Vec<u32> {
+    let buffer = gi::names(lit, frame).into_iter().find(|(_, held)| *held == name).expect("a pass reads it").0;
+    lit.held(buffer).to_vec()
+}
+
+/// Where a view's light is laid and its colour kept is said again to buffers that are new, though it is what it was: after
+/// it was switched off and on, and after the views alone went without (as temporal antialiasing off and on has it, with
+/// which the World's own light stays, so they are gathered in the very frame their buffers are made).
+#[test]
+fn a_view_that_is_gathered_again_is_laid_where_it_was() {
+    let world_alone = GlobalIllumination { gather: LOW.gather, reflection_rays: LOW.reflection_rays, ..MEDIUM };
+    for all_of_it in [true, false] {
+        let mut lit = gi::lit(MEDIUM, &[WHOLE]);
+        let frame = gi::warm(&mut lit);
+        let said = ["gi.lay", "gi.color_history_levels"].map(|name| blocks(&lit, &frame, name));
+        assert!(said.iter().all(|words| words.iter().any(|&word| word != 0)));
+        if all_of_it {
+            lit.world.scene.host.settings.tier_flags &= !tier_flags::GLOBAL_ILLUMINATION;
+        } else {
+            gi::set(&mut lit, world_alone);
+            lit.end();
+        }
+        (0..20).for_each(|_| drop(lit.frame()));
+        gi::set(&mut lit, MEDIUM);
+        let mut frame = lit.end();
+        let mut waited = 0;
+        while gi::runs(&lit, &frame, "gather_integrate").is_empty() {
+            frame = lit.frame();
+            waited += 1;
+            assert!(waited < gi::WARM, "no view was gathered");
+        }
+        assert_eq!(waited == 0, !all_of_it);
+        for (name, said) in ["gi.lay", "gi.color_history_levels"].iter().zip(&said) {
+            assert_eq!(&blocks(&lit, &frame, name), said, "{name}, all of it off: {all_of_it}");
+        }
+    }
+}
+
 /// Another quality is another World: it begins again.
 #[test]
 fn another_tier_begins_again() {

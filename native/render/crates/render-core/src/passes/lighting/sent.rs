@@ -25,6 +25,11 @@ impl Sent {
         self.words == words
     }
 
+    /// The buffer is another, which holds none of it: all is written next.
+    pub(in crate::passes) fn forget(&mut self) {
+        self.words.clear();
+    }
+
     /// Writes `words` from the beginning of `buffer`: all of them when `kept` is false (the buffer does not hold what it
     /// was last written with), else from the first to the last that is another than was written.
     pub(in crate::passes) fn write<D: Device>(

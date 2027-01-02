@@ -138,12 +138,16 @@ impl Lay {
         Ok(())
     }
 
-    /// Performs the passes of `run`. `lit`: the chain that makes the pictures ran this frame. `kept`: the blocks'
-    /// buffer holds what was last written.
+    /// The blocks' buffer is another: it holds none of them.
+    pub fn forget(&mut self) {
+        self.sent.forget();
+    }
+
+    /// Performs the passes of `run`. `lit`: the chain that makes the pictures ran this frame.
     pub fn execute<D: Device>(
         &mut self,
         views: &Views,
-        (lit, kept): (bool, bool),
+        lit: bool,
         run: &Run<'_>,
         frame: &mut CoreFrame<'_, D>,
     ) -> DeviceResult<()> {
@@ -156,7 +160,7 @@ impl Lay {
                 let [x, y, width, height] = view.now.rect;
                 block(&mut self.blocks, &[x, y, width, height, view.far().to_bits(), 0, 0, 0]);
             }
-            self.sent.write(frame.device, buffer, kept, &self.blocks)?;
+            self.sent.write(frame.device, buffer, true, &self.blocks)?;
         }
         let encoder = frame.device.encoder_begin(LABEL)?;
         let mut drawn = Ok(());
