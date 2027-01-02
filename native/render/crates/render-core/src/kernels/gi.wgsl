@@ -1519,6 +1519,35 @@ fn giLightAt(l: GiLight, p: vec3f, n: vec3f, voxel: f32) -> vec3f {
   let near = select(1.0, d * d / (d * d + l.source), l.source > 0.0);
   return l.color * giCookieAt(l.cookie, p, voxel) * (giLightFalloff(d, l.range) * near * cone * ndl);
 }
+const GI_LIGHT_POINTS: f32 = 8.0;
+fn giLightOnFace(l: GiLight, p: vec3f, n: vec3f, voxel: f32) -> vec3f {
+  let toLight = l.position - p;
+  let height = dot(toLight, n);
+  if (height <= 0.0) {
+    return vec3f(0.0);
+  }
+  let beside = max(abs(toLight - n * height) - (vec3f(1.0) - abs(n)) * (voxel * 0.5), vec3f(0.0));
+  let near = sqrt(height * height + dot(beside, beside));
+  if (l.range > 0.0 && near >= l.range) {
+    return vec3f(0.0);
+  }
+  var scale = near;
+  if (l.range > 0.0) {
+    scale = min(scale, l.range * 0.25);
+  }
+  if (l.kind == GI_LIGHT_KIND_SPOT) {
+    scale = min(scale, near * 0.5 * sqrt(max(1.0 - l.cosOuter * l.cosOuter, 0.0)));
+  }
+  let points = clamp(ceil(voxel / max(scale, 1.0e-4)), 1.0, GI_LIGHT_POINTS);
+  let across = abs(n.yzx);
+  let up = abs(n.zxy);
+  var sum = vec3f(0.0);
+  for (var i = 0u; i < u32(points * points); i++) {
+    let cell = (vec2f(f32(i % u32(points)), f32(i / u32(points))) + vec2f(0.5)) / points - vec2f(0.5);
+    sum += giLightAt(l, p + (across * cell.x + up * cell.y) * voxel, n, voxel / points);
+  }
+  return sum / (points * points);
+}
 fn giInstanceAlbedo(surface: u32) -> vec3f {
   let row = surface & GI_SURFACE_INSTANCE_MASK;
   if (row < arrayLength(&materials)) {
@@ -1609,7 +1638,7 @@ fn voxelLight(@builtin(global_invocation_id) gid: vec3u) {
     var sum = 0.0;
     for (var j = 0u; j < listed; j++) {
       let index = cells[first + 1u + j];
-      let e = giLightAt(lights[index], p, normal, clip.voxel);
+      let e = giLightOnFace(lights[index], p, normal, clip.voxel);
       let wj = dot(e, vec3f(0.2126, 0.7152, 0.0722));
       if (wj <= 0.0) {
         continue;

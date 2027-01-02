@@ -777,6 +777,51 @@ fn a_light_with_a_size_is_no_brighter_close_by_than_its_disc() {
     assert!((lit(0.5, 0.0) / (radiance * core::f32::consts::PI * radius * radius * 4.0) - 1.0).abs() < 1e-3);
 }
 
+/// The light the World takes of a lamp near a wall is what falls on the wall, wherever the lamp stands on the grid and
+/// however large the grid's voxels are: by each face's middle alone a lamp 0.4 m off was lost or many times itself, and
+/// `medium` and `high` lit one room differently (fault K140).
+#[test]
+fn a_lamp_by_a_wall_lights_the_world_alike_wherever_it_stands_on_the_grid() {
+    let mut kernel = module("VOXEL_LIGHT");
+    // a lamp `height` metres over the floor; `cone`: a spot's outer angle, shining down
+    let mut compare = |height: f32, range: f32, cone: Option<f32>, voxel: f32, at: [f32; 2], within: f32| {
+        let mut row = [0u32; 36];
+        for (word, value) in [(0, at[0]), (1, height), (2, at[1]), (3, range), (5, -1.0), (8, 1.0), (9, 1.0), (10, 1.0)] {
+            row[word] = value.to_bits();
+        }
+        let (outer, inner) = cone.map_or((0.0, 0.0), |angle| (angle.cos(), (angle * 0.5).cos()));
+        (row[7], row[11], row[12]) = (u32::from(cone.is_some()), outer.to_bits(), inner.to_bits());
+        // what falls on the floor, in rings about the lamp's foot
+        let ring = |n: usize| {
+            let r = (n as f32 + 0.5) * range / 4000.0;
+            let d = r.hypot(height);
+            let window = (1.0 - (d / range).powi(4)).max(0.0);
+            let t = ((height / d - outer) / (inner - outer)).clamp(0.0, 1.0);
+            let shape = if cone.is_some() { t * t * (3.0 - 2.0 * t) } else { 1.0 };
+            window * window * shape * height / d.powi(3) * core::f32::consts::TAU * r * range / 4000.0
+        };
+        let falls: f32 = (0..4000).map(ring).sum();
+        let (reach, mut found) = ((range / voxel).ceil() as i32 + 1, 0.0);
+        for face in 0..(2 * reach + 1).pow(2) {
+            let middle = [face % (2 * reach + 1) - reach, face / (2 * reach + 1) - reach].map(|i| (i as f32 + 0.5) * voxel);
+            let words: Vec<u32> = row.iter().copied().chain(bits(&[middle[0], 0.0, middle[1], 0.0, 1.0, 0.0, voxel])).collect();
+            found += floats(&mut kernel, "giLightOnFace", &words)[0] * voxel * voxel;
+        }
+        let way = format!("{height} m over the floor, cone {cone:?}, {voxel} m voxels, at {at:?}");
+        assert!((found / falls - 1.0).abs() < within, "{way}: {found} of {falls}");
+    };
+    for voxel in VOXELS {
+        for at in [[0.0, 0.0], [0.5 * voxel, 0.5 * voxel], [0.3, 0.1]] {
+            for height in [0.15, 0.4, 1.0] {
+                compare(height, 1.5, None, voxel, at, 0.05);
+            }
+            compare(1.0, 3.0, Some(0.35), voxel, at, 0.05);
+        }
+    }
+    // (the farthest clipmap's, whose faces are larger than the lamp's whole reach)
+    compare(1.5, 6.0, None, VOXELS[0] * 8.0, [2.0, 1.0], 0.1);
+}
+
 /// One light, one surface, one value the whole way: what a voxel sends on of a lamp is the light the eye sees of a matte
 /// surface there, as the lit fragment makes it of the same lamp; and what the probes about a surface hold of a World that
 /// is as bright all round is that brightness, which the fragment multiplies by the albedo and by nothing else.

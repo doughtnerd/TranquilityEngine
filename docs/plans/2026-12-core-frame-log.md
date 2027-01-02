@@ -3051,3 +3051,5 @@ their own entries above.
   panel's light goes with it, and the ceiling keeps none of it; the back wall's columns are as even at 2.5 and 5 s as when
   nothing moves (0.16 of a level), but a small smudge comes and goes near its top as the panel passes the middle (K141). `medium` and
   `high` are nearer to each other, but not the same (K140).
+- **A lamp lights a face of the lighting voxels by its mean over the face (K140; 2027-01-02).** By the face's middle alone, `medium` took 39 % too much of the
+  lamps along `gi3d`'s side walls. Found by sums on paper, beside `high`, which was right only by where the lamps stand.
