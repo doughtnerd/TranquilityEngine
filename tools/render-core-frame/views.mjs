@@ -15,6 +15,11 @@ export const VIEWS = Object.freeze({
     says: "the camera slides right for 3 s and stops: no trails, and no dark frame round the ball after the stop",
     play: (M, at, s, hold) => hold(M.SceneManager.activeScene.find("camera"), [Math.min(at, 3) * 0.4, 0, 0]),
   },
+  "gi-panel": {
+    project: "gi3d", o: gather, settle: 20, seconds: 14, stills: [0, 2.5, 5, 9.9, 13.5],
+    says: "the glowing panel slides left and right along the ceiling for 10 s and stops where it began: its light goes with it, evenly, and leaves no glow where it was (K136, K137)",
+    play: (M, at, s, hold) => hold(M.SceneManager.activeScene.find("panel"), [Math.sin((Math.min(at, 10) / 5) * Math.PI) * 1.6, 0, 0]),
+  },
   "lod-paused": {
     project: "lodfade3d", o: {}, settle: 5, seconds: 8, stills: [2.15, 7],
     says: "the clock stands still, the middle ball changes detail every 2 s: a short dissolve each time, never stuck half-way, no pop, no hole, its shadow with it (K60, K68)",
