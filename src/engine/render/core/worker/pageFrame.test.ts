@@ -281,7 +281,9 @@ describe("the page half of a World drawn in a worker, through the page-side modu
       );
       // The page half's own code, as far as V8 optimises it (as the engine's other zero-allocation tests sample). With the
       // tiers free again: held still, code that a loaded machine had not optimised by then would box its numbers in every try.
-      const allocated = await steadyAllocations(/render\/core\/worker\/(packetFeed|pageFrame|pageMeshes|pageUploads)\.ts/, frame, { frames: 200, tries: 40 });
+      // 1,000 frames a sample: the sampler charges these functions some 1,900 bytes a sample however many frames it runs,
+      // which over 200 was at the limit itself.
+      const allocated = await steadyAllocations(/render\/core\/worker\/(packetFeed|pageFrame|pageMeshes|pageUploads)\.ts/, frame, { frames: 1000, tries: 40 });
       expect(builtins).toEqual([]);
       expect(allocated).toEqual([]);
       expect(sent).toBe(n); // every frame sent its packet: the copy ran each time

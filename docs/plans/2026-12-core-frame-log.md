@@ -3055,3 +3055,7 @@ their own entries above.
   lamps along `gi3d`'s side walls. Found by sums on paper, beside `high`, which was right only by where the lamps stand.
 - **Fewer lucky rays are taken for a change of the light (K141; 2027-01-02).** Each such one starts a patch of wall again from the lucky frame. Gentler
   restarts, a wider band and quicker sums were tried in the simulation first and were no better, or worse.
+- **K140 and K141 shipped (2027-01-02).** Full checks at `207b45607`: 3,125 of 3,126 Vitest tests, all 2,625 Rust tests, 1,412 modules and 84 kernels
+  through Tint with the known messages only. The one failure was the test of `pageFrame.test.ts` that a steady frame allocates nothing, which failed
+  3 times in 10 before these fixes too: V8's sampler charges its functions some 1,900 bytes a sample however many frames run, and the test's 200 frames
+  allowed 1,600. It samples 1,000 frames now, at the same 8 bytes a frame: 10 of 10 pass, and one small object a frame still fails it.
