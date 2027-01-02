@@ -3045,3 +3045,5 @@ their own entries above.
   and left their colour and glow where they set out. Every brick a mover touches now finds its faces each frame, which the GPU time is still to be
   measured for.
 - **No more facets in what a rather rough surface mirrors (K139; 2027-01-02).** The gather's light is read between its directions, not by the nearest.
+  The full checks of K136 to K139 at `5194fc68f` passed: 3,125 tests in the named Vitest folders, 2,624 Rust tests, 1,412 modules and 84 kernels through
+  Tint with only the known messages.
