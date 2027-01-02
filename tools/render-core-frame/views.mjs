@@ -20,6 +20,46 @@ export const VIEWS = Object.freeze({
     says: "the glowing panel slides left and right along the ceiling for 10 s and stops where it began: its light goes with it, evenly, and leaves no glow where it was (K136, K137)",
     play: (M, at, s, hold) => hold(M.SceneManager.activeScene.find("panel"), [Math.sin((Math.min(at, 10) / 5) * Math.PI) * 1.6, 0, 0]),
   },
+  "gi-corner": {
+    project: "gi3d", o: gather, settle: 20, seconds: 9, stills: [2, 5, 8.5],
+    says: "close to the lower corner of the red wall, the camera drifting right for 6 s: the light runs into the corner evenly, with no dark line, no glow through the wall and no crawling (K126)",
+    play: (M, at, s, hold) => hold(M.SceneManager.activeScene.find("camera"), [-1.9 + Math.min(at, 6) * 0.15, -0.9, 7.4]),
+  },
+  "gi-dim": {
+    project: "gi3d", o: gather, settle: 20, seconds: 12, stills: [1.9, 2.1, 2.5, 3.9, 6.5, 8.5, 11.5],
+    says: "the glowing panel goes to 70 % at 2 s, to 40 % at 4 s, out at 6 s and back at 8 s: the room follows each time within half a second, evenly, without specks (K141)",
+    play: (M, at, s) => {
+      s.panel ??= M.SceneManager.activeScene.find("panel").getComponent(M.MeshRenderer);
+      const left = at < 2 || at >= 8 ? 1 : at < 4 ? 0.7 : at < 6 ? 0.4 : 0;
+      if (s.left !== left) s.panel.setMaterialProperty("emission", [1, 0.91, 0.753, 1].map((c, i) => (i < 3 ? c * left ** (1 / 2.2) : c))); // an sRGB colour: this much of the light
+      s.left = left;
+    },
+  },
+  "gi-polish": {
+    project: "gi3d", o: gather, settle: 20, seconds: 16, stills: [3.5, 7.5, 11.5, 15.5],
+    says: "the floor and the ball grow rougher every 4 s while the camera sways: 0.1 mirrors sharply, 0.3 softly, 0.5 a smooth sheen without facets, 0.8 nearly none (K139)",
+    play: (M, at, s, hold) => {
+      s.things ??= ["floor", "mirror-ball"].map((n) => M.SceneManager.activeScene.find(n).getComponent(M.MeshRenderer));
+      const roughness = [0.1, 0.3, 0.5, 0.8][Math.min(Math.floor(at / 4), 3)];
+      if (s.roughness !== roughness) for (const t of s.things) t.setMaterialProperty("roughness", roughness);
+      s.roughness = roughness;
+      hold(M.SceneManager.activeScene.find("camera"), [Math.sin((at / 4) * Math.PI) * 0.3, 0, 0]);
+    },
+  },
+  "gi-sheet": {
+    project: "gi3d", o: gather, settle: 20, seconds: 12, stills: [1, 4, 7, 11.5],
+    says: "a thin sheet stands in the tall block's place and turns for 8 s: the floor and the wall close beside it keep their light, no dark box round it (K138)",
+    play: (M, at, s) => {
+      s.sheet ??= M.SceneManager.activeScene.find("tall-block").transform;
+      s.sheet.scale = [1.8, 0.04, 1.8];
+      s.sheet.eulerAngles = [35, 20 + Math.min(at, 8) * 22.5, 0];
+    },
+  },
+  "fog-shafts": {
+    project: "volumetric3d", o: {}, settle: 6, seconds: 10, stills: [1, 4, 7, 9.5],
+    says: "sunlit shafts fall through the slats and a blue cone under the lamp, the camera sliding right and back for 8 s: smooth edges, no blocks, no shimmer, and nothing left behind after it stops",
+    play: (M, at, s, hold) => hold(M.SceneManager.activeScene.find("camera"), [Math.sin((Math.min(at, 8) / 8) * Math.PI) * 1.5, 0, 0]),
+  },
   "lod-paused": {
     project: "lodfade3d", o: {}, settle: 5, seconds: 8, stills: [2.15, 7],
     says: "the clock stands still, the middle ball changes detail every 2 s: a short dissolve each time, never stuck half-way, no pop, no hole, its shadow with it (K60, K68)",
