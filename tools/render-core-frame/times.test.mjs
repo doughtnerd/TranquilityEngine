@@ -33,5 +33,6 @@ test("a level asked for stands over the view's own", () => {
 test("a component's field is set by its type and name", () => {
   const args = ["--build", "a", "--view", "city", "--set", "engine.Fog.noise=0", "--set", 'engine.Light.shadows="none"'];
   assert.deepEqual(parseArgs(args).set, [{ type: "engine.Fog", field: "noise", value: 0 }, { type: "engine.Light", field: "shadows", value: "none" }]);
+  assert.deepEqual(parseArgs([...args.slice(0, 4), "--set", "engine.Light[type=area].range=1"]).set, [{ type: "engine.Light", field: "range", value: 1, only: ["type", "area"] }]);
   for (const bad of ["Fog=1", "engine.Fog.noise", "engine.Fog.noise=much"]) assert.throws(() => parseArgs(["--build", "a", "--view", "city", "--set", bad]), /--set/);
 });

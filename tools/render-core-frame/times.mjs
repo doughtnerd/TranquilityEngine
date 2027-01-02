@@ -17,14 +17,15 @@ const USAGE = `node tools/render-core-frame/times.mjs --build DIR [--build DIR .
   --only TEXT   the passes with this in their name (the whole frame is given either way)
   --rounds N    how often each export is opened (default 3); --seconds N measured each time (default 12); --size default 1920x1080
   --tier ...    in the place of the view's own: the tier, and its levels (off, low, medium, high); what one costs is the frame less the frame without it
-  --set ...     a field of every component of a type, set once the page is open: --set engine.Fog.noise=0`;
+  --set ...     a field of every component of a type, set once the page is open: --set engine.Fog.noise=0;
+                of those alone with a value in another field: --set engine.Light[type=area].range=1`;
 
-/** `engine.Fog.noise=0` as `{ type, field, value }`. */
+/** `engine.Fog.noise=0` as `{ type, field, value }`; `engine.Light[type=area].range=1` has `only: ["type", "area"]` too. */
 function setting(text) {
-  const [, type, field, json] = /^([\w.]+)\.(\w+)=(.+)$/.exec(text) ?? [];
+  const [, type, of, is, field, json] = /^([\w.]+?)(?:\[(\w+)=([^\]]*)\])?\.(\w+)=(.+)$/.exec(text) ?? [];
   if (!type) throw new Error(`--set wants COMPONENT.FIELD=JSON, not "${text}"`);
   try {
-    return { type, field, value: JSON.parse(json) };
+    return { type, field, value: JSON.parse(json), ...(of && { only: [of, is] }) };
   } catch {
     throw new Error(`--set ${type}.${field}: "${json}" is not JSON`);
   }
@@ -33,8 +34,8 @@ function setting(text) {
 /** In the page: sets the fields, and returns what there is nothing to set of. */
 function change(settings) {
   const M = globalThis.__myco;
-  return settings.filter(({ type, field, value }) => {
-    const of = M.getComponentClass(type), all = of ? M.GameObject.findObjectsOfType(of).filter((c) => field in c) : [];
+  return settings.filter(({ type, field, value, only }) => {
+    const of = M.getComponentClass(type), all = of ? M.GameObject.findObjectsOfType(of).filter((c) => field in c && (!only || String(c[only[0]]) === only[1])) : [];
     for (const c of all) c[field] = value;
     return !all.length;
   });
