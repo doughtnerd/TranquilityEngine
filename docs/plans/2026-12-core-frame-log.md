@@ -3158,3 +3158,5 @@ their own entries above.
   the source open (MIT), and are what was built. On the CPU a lamp a pixel high came out at 0.03 of its light and now at 0.79. The full-size picture was losing its farthest
   lamps too, and has them now. The road was soft: materials now read finer levels by Unreal's automatic view mip bias. Looked at on the laptop against the full-size picture.
   Not yet measured: how much the kept lamps flicker on High (the laptop's permission check refused the run; the default tier there is Ultra, which doesn't upscale, and says nothing of it).
+- **Sharpening on the core (`6d928d29c`; 2027-01-02).** `PostProcessing.sharpening` did nothing there. RCAS runs in the tone map, 0.07 ms at 1080p; at the default of 0.25 the night city's
+  road and edges are a little crisper, with no halos seen. What is left of D10′: dynamic resolution.
