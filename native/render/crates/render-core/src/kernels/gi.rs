@@ -901,7 +901,7 @@ pub mod layout {
     pub const GI_BILATERAL_DEVIATION: f32 = 0.5;
     pub const GI_BILATERAL_FRAMES: u32 = 4;
     pub const GI_HISTORY_DEPTH_TOLERANCE: f32 = 0.05;
-    pub const GI_HISTORY_FRAMES: u32 = 10;
+    pub const GI_HISTORY_FRAMES: u32 = 20;
     pub const GI_REFERENCE_FRAMES: u32 = 256;
     pub const GI_REFLECTION_FRAMES: u32 = 32;
     pub const GI_WORLD_PROBE_SAMPLE: f32 = 0.1;

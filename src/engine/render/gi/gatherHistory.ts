@@ -6,7 +6,7 @@
  * `previousClip`'s w, against the depth kept in the history's alpha): each of the four pixels the position falls between
  * is tested and left out on its own, since a depth interpolated across an edge is neither surface's.
  *
- * The blend is a running mean up to `GI_HISTORY_FRAMES` (reference mode: 256), Lumen's (`MaxFramesAccumulated`); a traced
+ * The blend is a running mean up to `GI_HISTORY_FRAMES` (reference mode: 256), as Lumen's; a traced
  * reflection's up to `GI_REFLECTION_FRAMES`, in which a frame counts for how well its rays covered the pixel's lobe
  * (`reflectionDenoise.ts`' coverage: the ratio estimator's sum, over frames as over pixels). A frame on which no screen
  * probe stood for the pixel counts for `GI_WORLD_PROBE_SAMPLE`: beside an edge, where the jittered probes miss a surface
@@ -39,8 +39,12 @@
 import { MIRROR_IMAGE } from "../mirrorImage";
 import { fl, shaderSource, type ShaderSource } from "../shaderSource/shaderSource";
 
-/** Frames the temporal filter averages at most: of the gather's light, of a traced reflection, and in reference mode. */
-export const GI_HISTORY_FRAMES = 10;
+/**
+ * Frames the temporal filter averages at most: of the gather's light, of a traced reflection, and in reference mode.
+ * Lumen's gather averages 10 (`r.Lumen.ScreenProbeGather.Temporal.MaxFramesAccumulated`) and leaves the rest to temporal
+ * anti-aliasing, about ten more. The core draws none yet, so the gather averages both: 10 once it does (ADR 0821).
+ */
+export const GI_HISTORY_FRAMES = 20;
 export const GI_REFLECTION_FRAMES = 32;
 export const GI_REFERENCE_FRAMES = 256;
 /** The depth gap, as a share of the depth, past which history is rejected. */

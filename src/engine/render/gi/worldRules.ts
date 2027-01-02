@@ -17,7 +17,7 @@
  *   the same rule 0783's `samplingMath.ts` uses, written here because `render/gi/` may not import
  *   `render/manyLights/` (the guard in `engine/tests/domainImports.test.ts`).
  * - **Points spread over frames** (`giSpread`; Roberts 2018, "The Unreasonable Effectiveness of Quasirandom
- *   Sequences"): where a probe stands in its cell and a ray in its texel, so that a history of ten frames covers both.
+ *   Sequences"): where a probe stands in its cell and a ray in its texel, so that a short history covers both.
  * - **Toroidal addresses** (`giWrap`) and the faces' normals (`giFaceNormal`, ±X, ±Y, ±Z as `layout.ts`' slabs).
  * - **Cookies** (`giCookieVoxelLookup`, ADR 0785 §2.4, T23): a light's cookie at a lit voxel, read where the forward
  *   path reads it (`lights/cookieRows.ts`' `mycoCookieLookup`) at the mip whose texel matches the voxel's footprint on the
