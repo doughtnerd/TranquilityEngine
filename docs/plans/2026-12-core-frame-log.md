@@ -3104,3 +3104,8 @@ their own entries above.
   The whole core batch, since it touches the planner, every pass with a history and the layout's number. Eleven tests changed for a picture that is moved, for
   one pipeline more and for the new number. Lesson: the affected checks of K143 left out `render-core`'s `kernels` test, whose count of GI kernels (21, now
   23) had been failing since; it is among them now.
+- **Temporal anti-aliasing on the laptop (2027-01-02, `d9c66420c`; AMD RDNA 3 integrated, 1080p): right, 1.6 ms a frame.** Before and after of swaying grass, the
+  dense ridges, the many lights and the ball room, no page errors: steps and broken blades of grass are gone, and the sliding views have no trails. The gather's
+  mean went back to Lumen's ten frames. Pixels that stray over 5 levels at `medium`, down and up: 553 and 1,766 with twenty frames and no anti-aliasing,
+  644 and 1,087 with ten and it, 22 and 75 with twenty and it; at `high` 1,010 and 1,429. Ten is Lumen's and fades a lamp twice as fast. A near-vertical
+  edge goes through eight shades a pixel, as many as the picture has places.
