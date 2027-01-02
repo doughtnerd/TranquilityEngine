@@ -3113,3 +3113,10 @@ their own entries above.
   than without anti-aliasing. A half float's step is wider than a sixteenth of what is left to go, so the mean stopped up to sixteen steps short. What is
   kept is now rounded up or down by chance (`halved`), and arrives. Seen only with the picture's contrast stretched: look at a flat sky that way after
   any change to a history.
+- **Eighteen fixtures again on the laptop (2027-01-02, `3bb2591af`): no regression.** basic3d, shadows3d, lights3d, localshadows3d, cameras3d, skinned3d,
+  clusters3d, terrain3d, decals3d, graphdecals3d, environment3d, occlusion3d, volumetric3d and sky3d are 0.5 to 4.4 levels from Babylon by what was ruled
+  on (R131's curve; R159: no false highlight of the ambient light); fog3d, planar3d, probes3d and lightmap3d by Babylon's own faults. The core draws the
+  same picture twice everywhere but for sky3d's and occlusion3d's noise (3 levels at most).
+- **CM3's exit, the timed row of Night City (High, 1920 x 1080, two launches, one each way round; the core at full scale, Babylon at 0.667, 2.25 times fewer
+  pixels):** renderer CPU 17 to 22 ms on Babylon, 12 to 17 on the core; **GPU 36 to 38 against 152 to 153**: global illumination 74, the volumetric fog 29,
+  many lights 19, colour 14, virtual shadows 4.4, occlusion 2.2, anti-aliasing 1.7. A launch takes eight minutes: give `--order ab` and `--order ba` apart.

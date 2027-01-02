@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseArgs, rows, turns } from "./times.mjs";
+import { opening, parseArgs, rows, turns } from "./times.mjs";
 
 test("several exports of one view, opened in turn there and back", () => {
   const o = parseArgs(["--build", "a", "--build", "b", "--view", "gi-still", "--rounds", "3"]);
@@ -19,4 +19,11 @@ test("a pass is the mean of its rounds, dearest first, and costs nothing where i
     { name: "gi filter", ms: [1.5, 1], apart: [1, 0] },
   ]);
   assert.deepEqual(rows([a], "").map((r) => r.name), ["the frame", "sky", "gi filter"]);
+});
+
+test("a level asked for stands over the view's own", () => {
+  const args = ["--build", "a", "--view", "gi-still-high"];
+  assert.deepEqual([opening(parseArgs(args))].map((o) => [o.tier, o.gi, o.reflections, o.manyLights])[0], ["GIGather", "high", "high", null]);
+  assert.deepEqual([opening(parseArgs([...args, "--reflections", "off"]))].map((o) => [o.tier, o.gi, o.reflections])[0], ["GIGather", "high", "off"]);
+  assert.throws(() => parseArgs([...args, "--gi", "most"]));
 });

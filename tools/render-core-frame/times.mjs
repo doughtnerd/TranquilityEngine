@@ -8,15 +8,17 @@
 import { writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { isMainModule } from "../isMainModule.mjs";
-import { openExport } from "./open.mjs";
+import { openExport, QUALITIES } from "./open.mjs";
 import { VIEWS } from "./views.mjs";
 
 const USAGE = `node tools/render-core-frame/times.mjs --build DIR [--build DIR ...] --view NAME [--only TEXT] [--rounds N] [--seconds N] [--size WxH] [--json FILE]
+                 [--tier NAME] [--gi LEVEL] [--reflections LEVEL] [--manyLights LEVEL]
   --only TEXT   the passes with this in their name (the whole frame is given either way)
-  --rounds N    how often each export is opened (default 3); --seconds N measured each time (default 12); --size default 1920x1080`;
+  --rounds N    how often each export is opened (default 3); --seconds N measured each time (default 12); --size default 1920x1080
+  --tier ...    in the place of the view's own: the tier, and its levels (off, low, medium, high); what one costs is the frame less the frame without it`;
 
 export function parseArgs(argv) {
-  const o = { build: [], view: null, only: "", rounds: 3, seconds: 12, size: "1920x1080", json: null, frame: "core", browser: "msedge", timeout: 180 };
+  const o = { build: [], view: null, only: "", rounds: 3, seconds: 12, size: "1920x1080", json: null, tier: null, gi: null, reflections: null, manyLights: null, frame: "core", browser: "msedge", timeout: 180 };
   for (let i = 0; i < argv.length; i += 2) {
     const key = argv[i].slice(2), v = argv[i + 1];
     if (!argv[i].startsWith("--") || !Object.hasOwn(o, key)) throw new Error(`no option ${argv[i]}`);
@@ -28,6 +30,7 @@ export function parseArgs(argv) {
   if (!Object.hasOwn(VIEWS, o.view ?? "")) throw new Error(`--view wants one of ${Object.keys(VIEWS).join(", ")}, not "${o.view}"`);
   if (!/^\d+x\d+$/.test(o.size)) throw new Error(`--size wants WIDTHxHEIGHT, not "${o.size}"`);
   if (!Number.isInteger(o.rounds) || o.rounds < 1) throw new Error("--rounds wants a whole number from 1");
+  for (const k of ["gi", "reflections", "manyLights"]) if (o[k] !== null && !QUALITIES.includes(o[k])) throw new Error(`--${k} wants one of ${QUALITIES.join(", ")}, not "${o[k]}"`);
   if (!(o.seconds > 0)) throw new Error("--seconds wants a number of seconds");
   return o;
 }
@@ -55,6 +58,9 @@ export function rows(exports, only) {
   return [row("the frame", (r) => r.gpuMs), ...(only ? [all] : []), ...passes];
 }
 
+/** What a page is opened with: the view's own, and what was asked for over it. */
+export const opening = (o) => ({ ...o, ...VIEWS[o.view].o, ...Object.fromEntries(["tier", "gi", "reflections", "manyLights"].filter((k) => o[k] !== null).map((k) => [k, o[k]])) });
+
 /** In the page: the mean of every pass's time over `seconds` of frames. */
 async function measure({ play, seconds }) {
   const M = globalThis.__myco, step = new Function(`return (${play})`)(), kept = {}, places = new Map(), stats = M.Graphics.frameStats;
@@ -81,7 +87,7 @@ async function measure({ play, seconds }) {
 async function run(o) {
   const view = VIEWS[o.view], [width, height] = o.size.split("x").map(Number), exports = o.build.map(() => []), errors = new Set();
   for (const b of turns(o.build.length, o.rounds)) {
-    const { page, errors: seen, close } = await openExport({ ...o, ...view.o, build: o.build[b], args: ["--enable-webgpu-developer-features"] }, { width, height });
+    const { page, errors: seen, close } = await openExport({ ...opening(o), build: o.build[b], args: ["--enable-webgpu-developer-features"] }, { width, height });
     try {
       await page.waitForTimeout(view.settle * 1000);
       const r = await page.evaluate(measure, { play: view.play.toString(), seconds: o.seconds });

@@ -55,6 +55,10 @@ export const VIEWS = Object.freeze({
       s.sheet.eulerAngles = [0.6, 0.35 + (Math.min(at, 8) / 8) * Math.PI, 0]; // radians: half a turn
     },
   },
+  "city": {
+    project: "nightcity", o: { tier: "High" }, settle: 15, seconds: 10, stills: [0, 5, 9.5], // samples/nightcity, not a fixture
+    says: "the street in the rain at night, the camera where the scene has it: lamps, signs and their reflections in the wet road, steady", play: () => {},
+  },
   "fog-shafts": {
     project: "volumetric3d", o: {}, settle: 6, seconds: 12, stills: [1.5, 6, 9, 11.5],
     says: "sunlit shafts fall through the slats and a blue cone under the lamp, with the fog's smoothing on as in a game; after 2 s the camera slides right and back for 8 s: smooth edges, no blocks, no shimmer, and nothing left behind after it stops",

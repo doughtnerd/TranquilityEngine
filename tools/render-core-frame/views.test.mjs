@@ -10,13 +10,14 @@ import { servedProject } from "./open.mjs";
 import { parseArgs } from "./record.mjs";
 import { VIEWS } from "./views.mjs";
 
-const dir = (project) => fileURLToPath(new URL(`fixtures/${project}/`, import.meta.url));
+// (a fixture, or one of the samples)
+const dir = (project) => fileURLToPath(new URL(Object.hasOwn(FIXTURES, project) ? `fixtures/${project}/` : `../../samples/${project}/`, import.meta.url));
 
 for (const [name, view] of Object.entries(VIEWS)) {
   test(`${name}: plays through its fixture without a word from the engine`, async () => {
-    assert.ok(Object.hasOwn(FIXTURES, view.project));
     servedProject(JSON.parse(readFileSync(`${dir(view.project)}project.json`, "utf8")), view.o); // throws for a tier it has not
     assert.ok(view.says && view.seconds > 0 && view.stills.every((s) => s < view.seconds));
+    if (!Object.hasOwn(FIXTURES, view.project)) return; // a sample's prefabs and scripts want the whole player
     const play = new Function(`return (${view.play})`)(); // as the page has it: its text alone
     let steps = 0;
     const said = []; // while it plays: what the engine says of a folder that is not an export comes before
