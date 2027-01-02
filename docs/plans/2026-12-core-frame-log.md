@@ -3036,3 +3036,4 @@ their own entries above.
   1.4 m² count as 2.28 at `medium` and as 1.28 at `high`.
 - **K135 is fixed on the laptop too (2027-01-02, `d569da7dd`).** The ball room, bounced light off for 6 s and on again, twice: 3 s after, the ball is at
   112 of 130 levels and the back wall at 184 of 188; 12 s after, both are within 2 levels. No page errors.
+  The owner, watching it live: "Yes, it looked correct to me".
