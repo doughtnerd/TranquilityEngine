@@ -1,6 +1,7 @@
 // ADR 0136: the tile renderer is renderer-neutral, so it's tested against a fake quad-batch host.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Assets, Engine, GameObject, SceneManager, Vector2 } from "../../../myco";
+import { steadyAllocations } from "../../../engine/tests/allocationProfile";
 import { memoryQuadHost, type MemoryQuadBatch } from "../../../engine/tests/memoryQuadHost";
 import { newLayer } from "./format";
 import { Tilemap } from "./Tilemap";
@@ -71,6 +72,19 @@ describe("the tile renderer (ADR 0103, 0136)", () => {
     expect(live().every((b) => !b.visible)).toBe(true);
     tiles.release(map);
     expect(batches.every((b) => b.disposed)).toBe(true);
+  });
+
+  it("allocates nothing each frame in a World without tilemaps (K142)", async () => {
+    Assets.clearSources();
+    Assets.addSource(Assets.fromObject({ "s.json": { format: "myco.scene@1", nodes: [] } }));
+    const engine = await Engine.create({ headless: true });
+    engines.push(engine);
+    await SceneManager.load("s.json");
+    const tiles = new TilemapRenderer(fakeHost().host);
+    const world = engine.world;
+    tiles.sync(world);
+    // One sample of a game's first seconds: code V8 has optimised by then may hide an object made each frame.
+    expect(await steadyAllocations(/tilemapRenderer\.ts/, () => tiles.sync(world), { frames: 200 })).toEqual([]);
   });
 
   it("draws again at the new size when the cell size changes, as collision does", async () => {

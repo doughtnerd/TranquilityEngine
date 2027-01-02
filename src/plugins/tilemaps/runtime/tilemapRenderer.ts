@@ -137,6 +137,8 @@ const warnOnce = onceWarner({ prefix: "[myco] " });
 export class TilemapRenderer implements RenderFeature {
   private readonly maps = new Map<Tilemap, MapEntry>();
   private readonly stopCameras: () => void;
+  /** `viewNow`'s answer for this sync; undefined: not asked yet. */
+  private view: readonly [number, number] | null | undefined;
 
   /** `viewPosition`: where the view camera is, for parallax layers (ADR 0441); without it they draw as if parallax were 1. */
   constructor(
@@ -162,12 +164,18 @@ export class TilemapRenderer implements RenderFeature {
   }
 
   sync(world: World): void {
-    let view: readonly [number, number] | null | undefined;
-    const viewOf = () => (view === undefined ? (view = this.viewPosition(world)) : view);
-    for (const map of world._componentsOfType(Tilemap)) this.syncMap(world, map, viewOf);
+    this.view = undefined;
+    const maps = world._componentsOfType(Tilemap);
+    for (let i = 0; i < maps.length; i++) this.syncMap(world, maps[i]!);
   }
 
-  private syncMap(world: World, map: Tilemap, viewOf: () => readonly [number, number] | null): void {
+  /** Where the view camera is in this sync: asked for once, and only when a parallax layer needs it. */
+  private viewNow(world: World): readonly [number, number] | null {
+    if (this.view === undefined) this.view = this.viewPosition(world);
+    return this.view;
+  }
+
+  private syncMap(world: World, map: Tilemap): void {
     let entry = this.maps.get(map);
     if (!entry) {
       entry = { layers: [], tileset: null, framesVersion: 1, sidecars: new Map(), looks: new Map(), clock: world.time.time * mapSpeed(map), clockAt: world.time.time };
@@ -206,7 +214,7 @@ export class TilemapRenderer implements RenderFeature {
       le.visible = visible;
       const ySorted = this.host.ySorted(sortingLayer);
       const parallax = layer.meta.parallax;
-      const view = parallax ? viewOf() : null;
+      const view = parallax ? this.viewNow(world) : null;
       if (parallax && view) {
         const pc = (le.perCamera ??= { base: new Float32Array(16), origin: [0, 0], parallax });
         layerMatrix(wm, layer.meta.offset, undefined, null, pc.base);
