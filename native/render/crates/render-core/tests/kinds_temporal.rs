@@ -115,6 +115,9 @@ fn a_moved_picture_is_resolved_from_the_frame_befores_and_the_tone_map_shows_tha
 
     // the next reads what this one wrote, and writes the other two
     let second = frame(&mut world, &[0], number);
+    let after = block(&world, &second, second.compute(TEMPORAL).dispatches[0].bind_groups[0], 0);
+    // what is left to chance turns with the frames, by the golden ratio
+    assert!((0.0..1.0).contains(&words[28]) && ((after[28] - words[28]).rem_euclid(1.0) - 0.618_034).abs() < 1e-5);
     let [_, before, before_kept, now, now_kept] = textures(&world, &second);
     assert_eq!((before, before_kept), (resolved, kept));
     assert!(now != resolved && now_kept != kept);

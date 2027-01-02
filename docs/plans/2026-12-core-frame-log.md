@@ -3109,3 +3109,7 @@ their own entries above.
   mean went back to Lumen's ten frames. Pixels that stray over 5 levels at `medium`, down and up: 553 and 1,766 with twenty frames and no anti-aliasing,
   644 and 1,087 with ten and it, 22 and 75 with twenty and it; at `high` 1,010 and 1,429. Ten is Lumen's and fades a lamp twice as fast. A near-vertical
   edge goes through eight shades a pixel, as many as the picture has places.
+- **Found by it (K145), fixed:** hills that had stood before the sky left their outline in it for good, one level of 255, and the sky was a level less blue
+  than without anti-aliasing. A half float's step is wider than a sixteenth of what is left to go, so the mean stopped up to sixteen steps short. What is
+  kept is now rounded up or down by chance (`halved`), and arrives. Seen only with the picture's contrast stretched: look at a flat sky that way after
+  any change to a history.

@@ -12,4 +12,4 @@ pub const COPY: &str = "cs_copy";
 pub const GROUP: u32 = 8;
 
 /// The bytes of a view's block (`View`).
-pub const VIEW_BYTES: usize = 112;
+pub const VIEW_BYTES: usize = 128;

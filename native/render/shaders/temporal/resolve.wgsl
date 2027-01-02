@@ -14,6 +14,9 @@
 //     quarters of a pixel that runs along the pixels all but goes, as in every anti-aliasing that is held to such a box.)
 //   - It is not taken where a surface that stood in front has gone (all nine depths there are nearer than this one's would
 //     have been), past the picture's edge, or after a cut.
+//   - It is kept in halves, whose steps are wider than a sixteenth of what is left to go once a pixel is nearly there. So
+//     it is rounded up or down by chance, as often up as it is far along a step: to the nearest, or down as a device may
+//     store it, it would stay a level of 255 from its light, and what stood before the sky would never leave it.
 //
 // What Epic's pass has and this has not is in `docs/decisions/0821`.
 //
@@ -35,6 +38,8 @@ struct View {
     away_x: vec4f,
     away_y: vec4f,
     away: vec4f,
+    // x: this frame's turn in what is left to chance, 0 to 1: the golden ratio's multiples, which fill it evenly.
+    turn: vec4f,
 }
 
 @group(0) @binding(0) var<uniform> view: View;
@@ -284,8 +289,23 @@ fn cs_resolve(@builtin(global_invocation_id) id: vec3u) {
     }
     let at = vec2i(view.rect.xy) + vec2i(id.xy);
     let made = made_at(at);
-    textureStore(resolved, at, made.light);
+    textureStore(resolved, at, halved(made.light, chances(at)));
     textureStore(kept, at, vec4u(pack2x16float(vec2f(depth_at(at), made.frames)), 0u, 0u, 0u));
+}
+
+// Numbers of 0 up to 1, one for each of four values of a pixel, others the next frame (Jimenez 2014's interleaved gradient
+// noise, turned).
+fn chances(at: vec2i) -> vec4f {
+    let first = fract(52.9829189 * fract(dot(vec2f(at), vec2f(0.06711056, 0.00583715))));
+    return fract(vec4f(0.0, 0.25, 0.5, 0.75) + first + view.turn.x);
+}
+
+// `c`, which is not below 0, as a half holds it: one of the two nearest, the upper where `chance` is past what is left to
+// it. What a half holds stays.
+fn halved(c: vec4f, chance: vec4f) -> vec4f {
+    // (ten bits below the value's own power of two; below 2^-14 a half's steps are all one size)
+    let step = bitcast<vec4f>((max(bitcast<vec4u>(c) >> vec4u(23u), vec4u(113u)) - 10u) << vec4u(23u));
+    return floor(c / step + chance) * step;
 }
 
 // A view whose picture is not moved, in a target with one whose is: as it is.

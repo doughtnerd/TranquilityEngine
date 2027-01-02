@@ -54,6 +54,10 @@ pub(super) const SET_TEXTURES: usize = 4;
 const WORDS: usize = VIEW_BYTES / 4;
 /// The word of a block that says the frame before's is the view's (`jitter.w`).
 const GOES_ON: usize = 7;
+/// And the one of the frame's turn in what is left to chance (`turn.x`).
+const TURN: usize = 28;
+/// The golden ratio's part past 1, in 2^32nds: its multiples fill a turn evenly.
+const GOLDEN: u32 = 0x9E37_79B9;
 /// What of the far plane a depth is of nothing from: a target of halves rounds it.
 const NOTHING: f32 = 0.999;
 /// The kernels, by a key's last bit.
@@ -229,7 +233,7 @@ pub(super) fn setup(
     }
 }
 
-/// A view's block (`View` of `shaders/temporal/resolve.wgsl`), but for whether the frame before's is its own.
+/// A view's block (`View` of `shaders/temporal/resolve.wgsl`), but for whether the frame before's is its own and the turn.
 /// `previous`: [`seen_before`]'s; `jitter`: what this frame's picture is moved by.
 fn words(
     lens: &Lens,
@@ -292,10 +296,13 @@ fn resolve<D: Device>(
         attach(state, frame.device)?;
     }
     if run.has(state.upload) {
+        // (24 bits of it: what a float holds, so that it stays under 1)
+        let turn = (frame.frame.settings.frame.wrapping_mul(GOLDEN) >> 8) as f32 / (1 << 24) as f32;
         for (at, seen) in state.views.iter().enumerate() {
             let view = view_of(seen.now.set);
             let there = seen.goes_on && [RESOLVED, KEPT].iter().all(|name| frame.graph.history_valid_in(name, view));
             state.blocks[at * BLOCK_WORDS + GOES_ON] = f32::from(u8::from(there)).to_bits();
+            state.blocks[at * BLOCK_WORDS + TURN] = turn.to_bits();
         }
         let blocks = frame.graph.targets(state.upload).and_then(|targets| targets.buffer(VIEWS));
         if let Some(blocks) = blocks {

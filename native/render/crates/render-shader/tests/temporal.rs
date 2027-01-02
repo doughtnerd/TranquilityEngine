@@ -63,6 +63,7 @@ fn block(by: [f32; 2], exposure: f32, goes_on: bool) -> Vec<u32> {
         [across, 0.0, 0.0, 0.0],
         [0.0, down, 0.0, 0.0],
         [first[0], first[1], 1.0, FAR * 0.999],
+        [0.0; 4],
     ];
     words.as_flattened().iter().map(|v| v.to_bits()).collect()
 }
@@ -252,6 +253,32 @@ fn what_is_uncovered_begins_again_and_what_went_leaves_nothing() {
 }
 
 #[test]
+fn a_mean_in_halves_arrives_at_the_light_and_stays() {
+    let mut runs = Runs::new();
+    // as the target keeps it, by a device that rounds down
+    let held = |v: f32| f32::from_bits(v.to_bits() & !0x1FFF);
+    let sky = [0.2, 0.25, 0.31].map(held);
+    for part in [0.97, 1.03] {
+        let by = MOVES[0];
+        let frame = seen(by, [0.0; 2], |_, _| (sky, FAR));
+        let mut light = [sky[0] * part, sky[1] * part, sky[2] * part, 1.0];
+        for number in 0..140 {
+            let before = Kept { light: vec![light; SIDE * SIDE], beside: vec![[60_000.0, 16.0]; SIDE * SIDE] };
+            let mut words = block(by, 1.0, true);
+            words[28] = (number as f32 * 0.618_034).fract().to_bits();
+            runs.give(&frame, Some(&before), words);
+            runs.module.call(RESOLVE, &[MIDDLE as u32, MIDDLE as u32, 0]);
+            light = runs.module.stored()[0].1.map(|word| held(f32::from_bits(word)));
+        }
+        for k in 0..3 {
+            // a step of a half there is 1.2e-4 or 2.4e-4; without the chance it stops some fifteen short
+            close(light[k], sky[k], 2.5e-4, &format!("from {part}, {k}"));
+        }
+        assert_eq!(light[3], 1.0);
+    }
+}
+
+#[test]
 fn a_line_a_pixel_wide_keeps_its_light_and_a_thinner_one_is_steady() {
     let mut runs = Runs::new();
     for (wide, slope, least_kept, steady) in [(1.0, 0.0, 0.75, 1.1), (0.5, 0.5, 0.75, 1.15), (0.3, 0.0, 0.0, 1.9)] {
@@ -342,6 +369,8 @@ fn the_entries_write_the_view_and_nothing_past_it() {
             assert_eq!(beside, [0.0, 0.0]);
         } else {
             assert_eq!(beside, [5.0, 1.0]);
+            // what is stored is what a half holds
+            assert!(stored[0].1.iter().all(|word| word & 0x1FFF == 0), "{:?}", stored[0].1);
         }
     }
 }
