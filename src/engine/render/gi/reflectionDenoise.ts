@@ -11,6 +11,8 @@
  *   middle of this pixel's outweighed all the others together: one ray was the light of all the 5 × 5 pixels around it,
  *   the bright squares of a mirror ball (K114). A share is at most 1 now where this pixel traced too, and the frame
  *   counts as one at most where it did not. Nothing is cut off a bright ray, so a lamp's reflection keeps its light.
+ *   A group of 8 × 8 pixels reads the rays it shares once, into its own memory (as Unity's `DiffuseDenoiser.compute`
+ *   does its neighbourhood): held in each pixel's arrays they were spilled, and the step took 20 ms (ADR 0821).
  * - **Coverage**: the shares sum to 1 on average, and in one frame to how well its rays cover the pixel's lobe: near 0
  *   for a near mirror on the three frames in four its own ray rests, whose neighbours' rays all look past it. The light is
  *   the shares' mean and the sum, at most 1, goes along (`giPackHit`): the history counts the frame for that much.
@@ -125,60 +127,90 @@ struct GiResolved {
   coverage: f32,
 }
 
-// The reflection of pixel px, whose surface is s, from the rays traced around it.
-fn giResolveReflection(px: vec2i, s: GiPixel) -> GiResolved {
+// A ray, and the pixel that sent it.
+struct GiRay {
+  // Its light and hit distance (under 0: no ray).
+  hit: vec4f,
+  // Its direction, and the lobe's alpha squared.
+  way: vec4f,
+  // The pixel's normal, and giLobeSide of it.
+  normal: vec4f,
+  // The way to the eye, and the pixel's depth.
+  eye: vec4f,
+}
+
+// The rays a group's 8 x 8 pixels share, each read once: from a ring of pixels around them, or, at quarter rate, of two.
+var<workgroup> resolveRays: array<GiRay, 100>;
+
+// Which pixels' rays a group at origin holds: the first one, how far they are apart, and how many a row.
+fn giRayTile(origin: vec2i) -> vec4i {
+  if ((view.flags & GI_VIEW_REFLECTIONS_FULL) != 0u) {
+    return vec4i(origin - vec2i(1), 1, 10);
+  }
+  return vec4i(origin - vec2i(2) + vec2i(vec2u(giQuarterX(view.frame), giQuarterY(view.frame))), 2, 6);
+}
+
+fn giLoadRay(tile: vec4i, k: i32) {
+  let q = tile.xy + vec2i(k % tile.w, k / tile.w) * tile.z;
+  resolveRays[k].hit = vec4f(0.0, 0.0, 0.0, -1.0);
+  if (any(q < vec2i(0)) || any(q >= vec2i(view.size))) {
+    return;
+  }
+  let hit = textureLoad(reflectionTex, q, 0);
+  if (hit.a < 0.0) {
+    return;
+  }
+  let o = giPixelAt(vec2u(q));
+  if (o.sky) {
+    return;
+  }
+  let alpha = giReflectionAlpha(o.roughness);
+  resolveRays[k].hit = vec4f(hit.rgb, min(hit.a, 1000.0));
+  resolveRays[k].way = vec4f(giOctDecode(textureLoad(reflectionRayTex, q, 0).xy), alpha * alpha);
+  resolveRays[k].normal = vec4f(o.normal, giLobeSide(alpha, dot(o.normal, o.toEye)));
+  resolveRays[k].eye = vec4f(o.toEye, o.depth);
+}
+
+// How alike the surfaces of ray k's pixel and s are; 0 where there is no ray.
+fn giRayLikeness(k: i32, s: GiPixel) -> f32 {
+  if (resolveRays[k].hit.a < 0.0) {
+    return 0.0;
+  }
+  return giLikeness(abs(resolveRays[k].eye.w - s.depth) / max(s.depth, 1e-4), dot(resolveRays[k].normal.xyz, s.normal));
+}
+
+// The reflection of pixel px, whose surface is s, from the rays traced around it (tile: its group's).
+fn giResolveReflection(px: vec2i, s: GiPixel, tile: vec4i) -> GiResolved {
   // Every pixel of the 3 x 3; or, at quarter rate, those of the 5 x 5 whose turn it was: every other one each way.
-  var first = vec2i(-1);
-  var last = 1;
-  var apart = 1;
-  if ((view.flags & GI_VIEW_REFLECTIONS_FULL) == 0u) {
-    first = vec2i((vec2u(px) & vec2u(1u)) ^ vec2u(giQuarterX(view.frame), giQuarterY(view.frame))) - vec2i(2);
-    last = 2;
-    apart = 2;
-  }
-  // The rays, and of the pixels that sent them the normal, the way to the eye, the lobe and the likeness.
-  var hits: array<vec4f, 9>;
-  var directions: array<vec3f, 9>;
-  var normals: array<vec3f, 9>;
-  var eyes: array<vec3f, 9>;
-  var lobes: array<vec2f, 9>;
-  var count = 0u;
-  for (var j = first.y; j <= last; j += apart) {
-    for (var i = first.x; i <= last; i += apart) {
-      let q = px + vec2i(i, j);
-      if (any(q < vec2i(0)) || any(q >= vec2i(view.size))) {
-        continue;
-      }
-      let hit = textureLoad(reflectionTex, q, 0);
-      if (hit.a < 0.0) {
-        continue;
-      }
-      let o = giPixelAt(vec2u(q));
-      let likeness = giLikeness(abs(o.depth - s.depth) / max(s.depth, 1e-4), dot(o.normal, s.normal));
-      if (o.sky || likeness <= 0.0) {
-        continue;
-      }
-      hits[count] = hit;
-      directions[count] = giOctDecode(textureLoad(reflectionRayTex, q, 0).xy);
-      normals[count] = o.normal;
-      eyes[count] = o.toEye;
-      lobes[count] = vec2f(giReflectionAlpha(o.roughness), likeness);
-      count++;
-    }
-  }
+  let at = px - tile.xy;
+  let first = (at - vec2i(1)) / tile.z;
+  let last = (at + vec2i(tile.z)) / tile.z;
   let alpha = giReflectionAlpha(s.roughness);
+  let side = giLobeSide(alpha, dot(s.normal, s.toEye));
   var sum = vec4f(0.0);
   var coverage = 0.0;
-  for (var a = 0u; a < count; a++) {
-    let l = directions[a];
-    var all = 0.0;
-    for (var b = 0u; b < count; b++) {
-      all += giLobePdf(lobes[b].x, dot(normals[b], eyes[b]), dot(normals[b], normalize(l + eyes[b]))) * lobes[b].y;
+  for (var j = first.y; j <= last.y; j++) {
+    for (var i = first.x; i <= last.x; i++) {
+      let a = i + j * tile.w;
+      let likeness = giRayLikeness(a, s);
+      if (likeness <= 0.0) {
+        continue;
+      }
+      let l = resolveRays[a].way.xyz;
+      var all = 0.0;
+      for (var m = first.y; m <= last.y; m++) {
+        for (var n = first.x; n <= last.x; n++) {
+          let b = n + m * tile.w;
+          let alike = giRayLikeness(b, s);
+          if (alike > 0.0) {
+            all += giGgxHalf(resolveRays[b].normal.xyz, l + resolveRays[b].eye.xyz, resolveRays[b].way.w) * resolveRays[b].normal.w * alike;
+          }
+        }
+      }
+      let share = giReuseShare(giGgxHalf(s.normal, l + s.toEye, alpha * alpha) * side, likeness, all);
+      sum += resolveRays[a].hit * share;
+      coverage += share;
     }
-    let own = giLobePdf(alpha, dot(s.normal, s.toEye), dot(s.normal, normalize(l + s.toEye)));
-    let share = giReuseShare(own, lobes[a].y, all);
-    sum += vec4f(hits[a].rgb, min(hits[a].a, 1000.0)) * share;
-    coverage += share;
   }
   if (coverage <= 1e-6) {
     return GiResolved(vec3f(0.0), 0.0, 0.0);
@@ -187,7 +219,12 @@ fn giResolveReflection(px: vec2i, s: GiPixel) -> GiResolved {
 }
 
 @compute @workgroup_size(8, 8)
-fn reflectionResolve(@builtin(global_invocation_id) id: vec3u) {
+fn reflectionResolve(@builtin(global_invocation_id) id: vec3u, @builtin(workgroup_id) wid: vec3u, @builtin(local_invocation_index) lid: u32) {
+  let tile = giRayTile(vec2i(wid.xy * 8u));
+  for (var k = i32(lid); k < tile.w * tile.w; k += 64) {
+    giLoadRay(tile, k);
+  }
+  workgroupBarrier();
   let size = vec2u(view.size);
   if (id.x >= size.x || id.y >= size.y) {
     return;
@@ -198,7 +235,7 @@ fn reflectionResolve(@builtin(global_invocation_id) id: vec3u) {
     textureStore(resolvedOut, px, vec4f(0.0));
     return;
   }
-  var r = giResolveReflection(px, s);
+  var r = giResolveReflection(px, s, tile);
   if (r.coverage <= 0.0) {
     // No ray near: the gather's coarse lobe stands in, and counts for nothing beside a history.
     r.radiance = textureLoad(gatherSpecularTex, px, 0).rgb;

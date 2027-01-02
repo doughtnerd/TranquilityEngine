@@ -289,6 +289,8 @@ const NONE: u32 = 0xffff_ffff;
 const STATE_WORDS: u32 = 4;
 /// The view word of the gather's history, and the record flag of a probe on the sky.
 const HISTORY_FRAMES: usize = 89;
+/// A view's frame number.
+const FRAME: usize = 75;
 const EMPTY: u32 = 1;
 
 /// A screen probe: its pixel, its depth and the irradiance its map holds in every direction.
@@ -495,7 +497,7 @@ fn history_is_read_where_the_surface_was_whichever_way_the_rows_go() {
             }
             .map(f32::to_bits)
         });
-        let light = floats(&mut module, "giKeepLight", &[20, 20, WALL_AT.to_bits()])[0];
+        let light = floats(&mut module, "giKeepLight", &[20, 20, WALL_AT.to_bits(), 14, 14])[0];
         assert!(light > 0.9, "rows down: {down}, {light} of the light of row {was}");
     }
 }
@@ -554,9 +556,27 @@ fn resolved(roughness: f32, rays: &[([i32; 2], [i32; 2], f32)]) -> (f32, f32) {
         }
         .map(f32::to_bits)
     });
-    let p = position(PIXEL, WALL_AT);
+    let tile = hold_rays(&mut module, PIXEL);
+    let out = resolve_at(&mut module, PIXEL, roughness, tile);
+    assert!((out[3] - 2.0).abs() < 1e-3 || out[4] == 0.0, "the hits' distance: {}", out[3]);
+    (out[0], out[4])
+}
+
+/// Reads the rays that `pixel`'s group of 8 by 8 shares into its memory, as the entry does, and answers where they are.
+fn hold_rays(module: &mut Evaluator, pixel: [u32; 2]) -> [u32; 4] {
+    let tile: Vec<u32> = module.call("giRayTile", &pixel.map(|at| at / 8 * 8)).into_iter().map(word).collect();
+    module.bind("resolveRays", vec![0; 100 * 16]);
+    for ray in 0..tile[3] * tile[3] {
+        module.call("giLoadRay", &[&tile[..], &[ray]].concat());
+    }
+    tile.try_into().unwrap()
+}
+
+/// `giResolveReflection` at `pixel` of the glossy wall: the light, the hits' distance, the coverage.
+fn resolve_at(module: &mut Evaluator, pixel: [u32; 2], roughness: f32, tile: [u32; 4]) -> Vec<f32> {
+    let p = position(pixel, WALL_AT);
     let length = (p[0] * p[0] + p[1] * p[1] + p[2] * p[2]).sqrt();
-    let surface: Vec<u32> = [PIXEL[0], PIXEL[1], 0, WALL_AT.to_bits()]
+    let surface: Vec<u32> = [pixel[0], pixel[1], 0, WALL_AT.to_bits()]
         .into_iter()
         .chain(bits(&p))
         .chain(bits(&p))
@@ -565,10 +585,9 @@ fn resolved(roughness: f32, rays: &[([i32; 2], [i32; 2], f32)]) -> (f32, f32) {
         .chain(bits(&p.map(|v| -v / length)))
         .chain(bits(&[roughness, 0.9, 0.9, 0.9]))
         .chain([0])
+        .chain(tile)
         .collect();
-    let out = floats(&mut module, "giResolveReflection", &surface);
-    assert!((out[3] - 2.0).abs() < 1e-3 || out[4] == 0.0, "the hits' distance: {}", out[3]);
-    (out[0], out[4])
+    floats(module, "giResolveReflection", &surface)
 }
 
 /// The nine pixels about `PIXEL`, each with a ray in its own mirror direction, of light 1.
@@ -587,6 +606,49 @@ fn a_ray_from_the_tail_of_its_lobe_is_one_ray_to_its_neighbours() {
     let (light, coverage) = resolved(0.1, &rays);
     assert!(light > 30.0 && light < 60.0, "{light}");
     assert!(coverage > 1.5, "two rays in the middle of its lobe: {coverage}");
+}
+
+/// Every pixel of a group takes the rays around it and no others: of its 3 by 3, or at quarter rate those of its 5 by 5
+/// whose turn it was, whichever turn. The surface is so rough that they weigh alike.
+#[test]
+fn a_pixel_takes_the_rays_around_it_from_what_its_group_holds() {
+    let light = |x: i32, y: i32| 1.0 + ((x * 7 + y * 13) % 17) as f32;
+    for (flags, frame) in [(REFLECTIONS | REFLECTIONS_FULL, 0), (REFLECTIONS, 0), (REFLECTIONS, 1), (REFLECTIONS, 2), (REFLECTIONS, 3)] {
+        let full = flags & REFLECTIONS_FULL != 0;
+        let turn = [frame & 1, (frame >> 1 ^ frame) & 1].map(|at| at as i32);
+        let mut module = module("REFLECTION_RESOLVE");
+        let mut words = view_words(&module, flags);
+        words[FRAME] = frame;
+        module.bind("view", words);
+        let ahead = mirrored(PIXEL).map(f32::to_bits);
+        let way = floats(&mut module, "giOctEncode", &ahead);
+        module.textures(move |read: &Read| {
+            if let Some(texel) = glossy(read.binding, 0.9) {
+                return texel;
+            }
+            let at = [read.at[0] as i32, read.at[1] as i32];
+            assert!(full || [at[0] & 1, at[1] & 1] == turn, "{at:?} has no ray in frame {frame}");
+            match read.binding {
+                219 => [light(at[0], at[1]), 0.0, 0.0, 2.0],
+                _ => [way[0], way[1], 0.0, 0.0],
+            }
+            .map(f32::to_bits)
+        });
+        let tile = hold_rays(&mut module, PIXEL);
+        for at in 0..64 {
+            let pixel = [PIXEL[0] + at % 8, PIXEL[1] + at / 8].map(|v| v as i32);
+            let reach = if full { 1 } else { 2 };
+            let around: Vec<f32> = (-reach..=reach)
+                .flat_map(|y| (-reach..=reach).map(move |x| [pixel[0] + x, pixel[1] + y]))
+                .filter(|q| full || [q[0] & 1, q[1] & 1] == turn)
+                .map(|q| light(q[0], q[1]))
+                .collect();
+            let mean = around.iter().sum::<f32>() / around.len() as f32;
+            let out = resolve_at(&mut module, pixel.map(|v| v as u32), 0.9, tile);
+            assert!((out[0] - mean).abs() < 0.02 * mean, "{pixel:?} in frame {frame}: {} for {mean}", out[0]);
+            assert!((out[4] - 1.0).abs() < 0.02, "{pixel:?} in frame {frame}: covered {}", out[4]);
+        }
+    }
 }
 
 #[test]
@@ -632,7 +694,15 @@ fn keep(kept: Kept) -> [f32; 5] {
             other => panic!("texture {other}"),
         }
     });
-    let out = floats(&mut module, "giKeepLight", &[PIXEL[0], PIXEL[1], WALL_AT.to_bits()]);
+    // what the pixel's group holds, two pixels around it
+    let corner = PIXEL.map(|at| at / 8 * 8 - 2);
+    for name in ["nearLight", "nearSurface"] {
+        module.bind(name, vec![0; 144 * 4]);
+    }
+    for near in 0..144 {
+        module.call("giLoadNear", &[corner[0], corner[1], near]);
+    }
+    let out = floats(&mut module, "giKeepLight", &[PIXEL[0], PIXEL[1], WALL_AT.to_bits(), corner[0], corner[1]]);
     assert_eq!(out[9], 10.0, "the frames since the surface came into view");
     [out[0], out[3], out[4], out[7], out[8]]
 }

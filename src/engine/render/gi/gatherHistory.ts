@@ -112,6 +112,26 @@ FN(KF, giNoiseStep, KF noise, KV3 mean, KV3 history, KF share) {
 
 export const GATHER_HISTORY_WGSL = /* wgsl */ `
 var<workgroup> historyResets: atomic<u32>;
+// This frame's reflections a group's 8 x 8 pixels look at, each read once: theirs and two pixels' around them. The light
+// (YCoCg) and its coverage (under 0: no reflection there), and the surface's normal and depth.
+var<workgroup> nearLight: array<vec4f, 144>;
+var<workgroup> nearSurface: array<vec4f, 144>;
+
+// corner: the first of them.
+fn giLoadNear(corner: vec2i, k: u32) {
+  let q = corner + vec2i(vec2u(k % 12u, k / 12u));
+  nearLight[k] = vec4f(0.0, 0.0, 0.0, -1.0);
+  if (any(q < vec2i(0)) || any(q >= vec2i(view.size))) {
+    return;
+  }
+  let r = textureLoad(resolvedTex, q, 0);
+  if (r.a <= 0.0) {
+    return;
+  }
+  let n = textureLoad(normalTex, giImageTexel(q), 0).xyz;
+  nearLight[k] = vec4f(giToYCoCg(r.rgb), giUnpackHit(r.a).y);
+  nearSurface[k] = vec4f(n / max(length(n), 1e-6), textureLoad(depthTex, giImageTexel(q), 0).r);
+}
 
 struct GiHistory {
   diffuse: vec3f,
@@ -224,26 +244,22 @@ struct GiReflection {
   noise: f32,
 }
 
-fn giBlendReflection(px: vec2i, depth: f32, current: vec3f, coverage: f32, history: vec3f, before: f32, noise: f32, maxFrames: f32, clamps: bool) -> GiReflection {
-  let normal = textureLoad(normalTex, giImageTexel(px), 0).xyz;
+fn giBlendReflection(px: vec2i, corner: vec2i, depth: f32, current: vec3f, coverage: f32, history: vec3f, before: f32, noise: f32, maxFrames: f32, clamps: bool) -> GiReflection {
+  let own = px.x - corner.x + (px.y - corner.y) * 12;
+  let normal = nearSurface[own].xyz;
   var first = vec3f(0.0);
   var second = vec3f(0.0);
   var weight = 0.0;
   for (var j = -2; j <= 2; j++) {
     for (var i = (j & 1) - 2; i <= 2; i += 2) {
-      let q = px + vec2i(i, j);
-      if (any(q < vec2i(0)) || any(q >= vec2i(view.size))) {
+      let k = own + i + j * 12;
+      let c = nearLight[k];
+      if (c.a < 0.0 || !giHistoryStands(depth, nearSurface[k].w) || dot(normal, nearSurface[k].xyz) <= 0.9) {
         continue;
       }
-      let r = textureLoad(resolvedTex, q, 0);
-      let other = textureLoad(normalTex, giImageTexel(q), 0).xyz;
-      if (r.a <= 0.0 || !giHistoryStands(depth, textureLoad(depthTex, giImageTexel(q), 0).r) || dot(normal, other) <= 0.9 * length(normal) * length(other)) {
-        continue;
-      }
-      let c = giToYCoCg(r.rgb);
-      let w = giUnpackHit(r.a).y + 1e-4;
-      first += c * w;
-      second += c * c * w;
+      let w = c.a + 1e-4;
+      first += c.rgb * w;
+      second += c.rgb * c.rgb * w;
       weight += w;
     }
   }
@@ -275,8 +291,8 @@ struct GiKept {
   stands: bool,
 }
 
-// This frame's light at px (a surface depth deep) blended with what the pixel kept.
-fn giKeepLight(px: vec2i, depth: f32) -> GiKept {
+// This frame's light at px (a surface depth deep) blended with what the pixel kept; corner: of what its group holds.
+fn giKeepLight(px: vec2i, depth: f32, corner: vec2i) -> GiKept {
   let diffuse = textureLoad(gatherDiffuseTex, px, 0);
   let specular = textureLoad(gatherSpecularTex, px, 0);
   let reference = (view.flags & GI_VIEW_REFERENCE) != 0u;
@@ -314,16 +330,22 @@ fn giKeepLight(px: vec2i, depth: f32) -> GiKept {
   if (history.stands && hit.x > 0.0) {
     reflected = giReflectedBefore(px, depth, world, prev, c.w, hit.x, reflected);
   }
-  let r = giBlendReflection(px, depth, resolved.rgb, hit.y, reflected, history.specular.a, history.state.y, select(${GI_REFLECTION_FRAMES}.0, maxFrames, reference), !reference);
+  let r = giBlendReflection(px, corner, depth, resolved.rgb, hit.y, reflected, history.specular.a, history.state.y, select(${GI_REFLECTION_FRAMES}.0, maxFrames, reference), !reference);
   out.specular = vec4f(r.light, r.frames);
   out.noise = r.noise;
   return out;
 }
 
 @compute @workgroup_size(8, 8)
-fn gatherHistory(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_index) lid: u32) {
+fn gatherHistory(@builtin(global_invocation_id) id: vec3u, @builtin(workgroup_id) wid: vec3u, @builtin(local_invocation_index) lid: u32) {
   if (lid == 0u) {
     atomicStore(&historyResets, 0u);
+  }
+  let corner = vec2i(wid.xy * 8u) - vec2i(2);
+  if ((view.flags & GI_VIEW_REFLECTIONS) != 0u) {
+    for (var k = lid; k < 144u; k += 64u) {
+      giLoadNear(corner, k);
+    }
   }
   workgroupBarrier();
   let size = vec2u(view.size);
@@ -335,7 +357,7 @@ fn gatherHistory(@builtin(global_invocation_id) id: vec3u, @builtin(local_invoca
       textureStore(specularOut, px, vec4f(0.0));
       textureStore(stateOut, px, vec4f(0.0));
     } else {
-      let kept = giKeepLight(px, depth);
+      let kept = giKeepLight(px, depth, corner);
       if (!kept.stands) {
         atomicAdd(&historyResets, 1u);
       }

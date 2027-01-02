@@ -78,6 +78,28 @@ FN(KF, giLobePdf, KF alpha, KF nv, KF nh) {
   return giSmithG1(alpha, v) * giGgxD(alpha, max(nh, 0.0)) / (4.0 * v);
 }
 
+// giLobePdf in two factors, for many directions against one pixel's lobe. What the pixel alone says:
+FN(KF, giLobeSide, KF alpha, KF nv) {
+  VAR(KF, v) = max(nv, 1e-6);
+  return giSmithG1(alpha, v) / (4.0 * v);
+}
+
+// and giGgxD of the half vector between two directions whose sum is both, of any length, round unit n; alpha2 is alpha
+// squared. By the sine, as a near mirror's 1 - cos^2 is lost to rounding.
+FN(KF, giGgxHalf, KV3 n, KV3 both, KF alpha2) {
+  VAR(KF, along) = max(dot(n, both), 0.0);
+  VAR(KF, square) = dot(both, both);
+  VAR(KF, d) = along * along * alpha2;
+  if (along > 0.0) {
+    VAR(KV3, across) = cross(n, both);
+    d += dot(across, across);
+  } else {
+    d += square;
+  }
+  d = max(d, 1e-18);
+  return alpha2 * (square / d) * (square / d) / 3.14159265358979;
+}
+
 // An orthonormal basis around unit n (Duff et al. 2017): columns tangent, bitangent, n.
 FN(KM3, giBasis, KV3 n) {
   VAR(KF, sgn) = 1.0;

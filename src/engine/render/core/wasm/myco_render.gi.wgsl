@@ -2191,6 +2191,23 @@ fn giLobePdf(alpha: f32, nv: f32, nh: f32) -> f32 {
   var v: f32 = max(nv, 1e-6);
   return giSmithG1(alpha, v) * giGgxD(alpha, max(nh, 0.0)) / (4.0 * v);
 }
+fn giLobeSide(alpha: f32, nv: f32) -> f32 {
+  var v: f32 = max(nv, 1e-6);
+  return giSmithG1(alpha, v) / (4.0 * v);
+}
+fn giGgxHalf(n: vec3f, both: vec3f, alpha2: f32) -> f32 {
+  var along: f32 = max(dot(n, both), 0.0);
+  var square: f32 = dot(both, both);
+  var d: f32 = along * along * alpha2;
+  if (along > 0.0) {
+    var across: vec3f = cross(n, both);
+    d += dot(across, across);
+  } else {
+    d += square;
+  }
+  d = max(d, 1e-18);
+  return alpha2 * (square / d) * (square / d) / 3.14159265358979;
+}
 fn giBasis(n: vec3f) -> mat3x3f {
   var sgn: f32 = 1.0;
   if (n.z < 0.0) {
@@ -2998,57 +3015,75 @@ struct GiResolved {
   distance: f32,
   coverage: f32,
 }
-fn giResolveReflection(px: vec2i, s: GiPixel) -> GiResolved {
-  var first = vec2i(-1);
-  var last = 1;
-  var apart = 1;
-  if ((view.flags & GI_VIEW_REFLECTIONS_FULL) == 0u) {
-    first = vec2i((vec2u(px) & vec2u(1u)) ^ vec2u(giQuarterX(view.frame), giQuarterY(view.frame))) - vec2i(2);
-    last = 2;
-    apart = 2;
+struct GiRay {
+  hit: vec4f,
+  way: vec4f,
+  normal: vec4f,
+  eye: vec4f,
+}
+var<workgroup> resolveRays: array<GiRay, 100>;
+fn giRayTile(origin: vec2i) -> vec4i {
+  if ((view.flags & GI_VIEW_REFLECTIONS_FULL) != 0u) {
+    return vec4i(origin - vec2i(1), 1, 10);
   }
-  var hits: array<vec4f, 9>;
-  var directions: array<vec3f, 9>;
-  var normals: array<vec3f, 9>;
-  var eyes: array<vec3f, 9>;
-  var lobes: array<vec2f, 9>;
-  var count = 0u;
-  for (var j = first.y; j <= last; j += apart) {
-    for (var i = first.x; i <= last; i += apart) {
-      let q = px + vec2i(i, j);
-      if (any(q < vec2i(0)) || any(q >= vec2i(view.size))) {
-        continue;
-      }
-      let hit = textureLoad(reflectionTex, q, 0);
-      if (hit.a < 0.0) {
-        continue;
-      }
-      let o = giPixelAt(vec2u(q));
-      let likeness = giLikeness(abs(o.depth - s.depth) / max(s.depth, 1e-4), dot(o.normal, s.normal));
-      if (o.sky || likeness <= 0.0) {
-        continue;
-      }
-      hits[count] = hit;
-      directions[count] = giOctDecode(textureLoad(reflectionRayTex, q, 0).xy);
-      normals[count] = o.normal;
-      eyes[count] = o.toEye;
-      lobes[count] = vec2f(giReflectionAlpha(o.roughness), likeness);
-      count++;
-    }
+  return vec4i(origin - vec2i(2) + vec2i(vec2u(giQuarterX(view.frame), giQuarterY(view.frame))), 2, 6);
+}
+fn giLoadRay(tile: vec4i, k: i32) {
+  let q = tile.xy + vec2i(k % tile.w, k / tile.w) * tile.z;
+  resolveRays[k].hit = vec4f(0.0, 0.0, 0.0, -1.0);
+  if (any(q < vec2i(0)) || any(q >= vec2i(view.size))) {
+    return;
   }
+  let hit = textureLoad(reflectionTex, q, 0);
+  if (hit.a < 0.0) {
+    return;
+  }
+  let o = giPixelAt(vec2u(q));
+  if (o.sky) {
+    return;
+  }
+  let alpha = giReflectionAlpha(o.roughness);
+  resolveRays[k].hit = vec4f(hit.rgb, min(hit.a, 1000.0));
+  resolveRays[k].way = vec4f(giOctDecode(textureLoad(reflectionRayTex, q, 0).xy), alpha * alpha);
+  resolveRays[k].normal = vec4f(o.normal, giLobeSide(alpha, dot(o.normal, o.toEye)));
+  resolveRays[k].eye = vec4f(o.toEye, o.depth);
+}
+fn giRayLikeness(k: i32, s: GiPixel) -> f32 {
+  if (resolveRays[k].hit.a < 0.0) {
+    return 0.0;
+  }
+  return giLikeness(abs(resolveRays[k].eye.w - s.depth) / max(s.depth, 1e-4), dot(resolveRays[k].normal.xyz, s.normal));
+}
+fn giResolveReflection(px: vec2i, s: GiPixel, tile: vec4i) -> GiResolved {
+  let at = px - tile.xy;
+  let first = (at - vec2i(1)) / tile.z;
+  let last = (at + vec2i(tile.z)) / tile.z;
   let alpha = giReflectionAlpha(s.roughness);
+  let side = giLobeSide(alpha, dot(s.normal, s.toEye));
   var sum = vec4f(0.0);
   var coverage = 0.0;
-  for (var a = 0u; a < count; a++) {
-    let l = directions[a];
-    var all = 0.0;
-    for (var b = 0u; b < count; b++) {
-      all += giLobePdf(lobes[b].x, dot(normals[b], eyes[b]), dot(normals[b], normalize(l + eyes[b]))) * lobes[b].y;
+  for (var j = first.y; j <= last.y; j++) {
+    for (var i = first.x; i <= last.x; i++) {
+      let a = i + j * tile.w;
+      let likeness = giRayLikeness(a, s);
+      if (likeness <= 0.0) {
+        continue;
+      }
+      let l = resolveRays[a].way.xyz;
+      var all = 0.0;
+      for (var m = first.y; m <= last.y; m++) {
+        for (var n = first.x; n <= last.x; n++) {
+          let b = n + m * tile.w;
+          let alike = giRayLikeness(b, s);
+          if (alike > 0.0) {
+            all += giGgxHalf(resolveRays[b].normal.xyz, l + resolveRays[b].eye.xyz, resolveRays[b].way.w) * resolveRays[b].normal.w * alike;
+          }
+        }
+      }
+      let share = giReuseShare(giGgxHalf(s.normal, l + s.toEye, alpha * alpha) * side, likeness, all);
+      sum += resolveRays[a].hit * share;
+      coverage += share;
     }
-    let own = giLobePdf(alpha, dot(s.normal, s.toEye), dot(s.normal, normalize(l + s.toEye)));
-    let share = giReuseShare(own, lobes[a].y, all);
-    sum += vec4f(hits[a].rgb, min(hits[a].a, 1000.0)) * share;
-    coverage += share;
   }
   if (coverage <= 1e-6) {
     return GiResolved(vec3f(0.0), 0.0, 0.0);
@@ -3056,7 +3091,12 @@ fn giResolveReflection(px: vec2i, s: GiPixel) -> GiResolved {
   return GiResolved(max(sum.rgb / coverage, vec3f(0.0)), sum.a / coverage, coverage);
 }
 @compute @workgroup_size(8, 8)
-fn reflectionResolve(@builtin(global_invocation_id) id: vec3u) {
+fn reflectionResolve(@builtin(global_invocation_id) id: vec3u, @builtin(workgroup_id) wid: vec3u, @builtin(local_invocation_index) lid: u32) {
+  let tile = giRayTile(vec2i(wid.xy * 8u));
+  for (var k = i32(lid); k < tile.w * tile.w; k += 64) {
+    giLoadRay(tile, k);
+  }
+  workgroupBarrier();
   let size = vec2u(view.size);
   if (id.x >= size.x || id.y >= size.y) {
     return;
@@ -3067,7 +3107,7 @@ fn reflectionResolve(@builtin(global_invocation_id) id: vec3u) {
     textureStore(resolvedOut, px, vec4f(0.0));
     return;
   }
-  var r = giResolveReflection(px, s);
+  var r = giResolveReflection(px, s, tile);
   if (r.coverage <= 0.0) {
     r.radiance = textureLoad(gatherSpecularTex, px, 0).rgb;
   }
@@ -3075,6 +3115,22 @@ fn reflectionResolve(@builtin(global_invocation_id) id: vec3u) {
   textureStore(resolvedOut, px, vec4f(r.radiance, giPackHit(r.distance, r.coverage, u)));
 }
 var<workgroup> historyResets: atomic<u32>;
+var<workgroup> nearLight: array<vec4f, 144>;
+var<workgroup> nearSurface: array<vec4f, 144>;
+fn giLoadNear(corner: vec2i, k: u32) {
+  let q = corner + vec2i(vec2u(k % 12u, k / 12u));
+  nearLight[k] = vec4f(0.0, 0.0, 0.0, -1.0);
+  if (any(q < vec2i(0)) || any(q >= vec2i(view.size))) {
+    return;
+  }
+  let r = textureLoad(resolvedTex, q, 0);
+  if (r.a <= 0.0) {
+    return;
+  }
+  let n = textureLoad(normalTex, giImageTexel(q), 0).xyz;
+  nearLight[k] = vec4f(giToYCoCg(r.rgb), giUnpackHit(r.a).y);
+  nearSurface[k] = vec4f(n / max(length(n), 1e-6), textureLoad(depthTex, giImageTexel(q), 0).r);
+}
 struct GiHistory {
   diffuse: vec3f,
   specular: vec4f,
@@ -3166,26 +3222,22 @@ struct GiReflection {
   frames: f32,
   noise: f32,
 }
-fn giBlendReflection(px: vec2i, depth: f32, current: vec3f, coverage: f32, history: vec3f, before: f32, noise: f32, maxFrames: f32, clamps: bool) -> GiReflection {
-  let normal = textureLoad(normalTex, giImageTexel(px), 0).xyz;
+fn giBlendReflection(px: vec2i, corner: vec2i, depth: f32, current: vec3f, coverage: f32, history: vec3f, before: f32, noise: f32, maxFrames: f32, clamps: bool) -> GiReflection {
+  let own = px.x - corner.x + (px.y - corner.y) * 12;
+  let normal = nearSurface[own].xyz;
   var first = vec3f(0.0);
   var second = vec3f(0.0);
   var weight = 0.0;
   for (var j = -2; j <= 2; j++) {
     for (var i = (j & 1) - 2; i <= 2; i += 2) {
-      let q = px + vec2i(i, j);
-      if (any(q < vec2i(0)) || any(q >= vec2i(view.size))) {
+      let k = own + i + j * 12;
+      let c = nearLight[k];
+      if (c.a < 0.0 || !giHistoryStands(depth, nearSurface[k].w) || dot(normal, nearSurface[k].xyz) <= 0.9) {
         continue;
       }
-      let r = textureLoad(resolvedTex, q, 0);
-      let other = textureLoad(normalTex, giImageTexel(q), 0).xyz;
-      if (r.a <= 0.0 || !giHistoryStands(depth, textureLoad(depthTex, giImageTexel(q), 0).r) || dot(normal, other) <= 0.9 * length(normal) * length(other)) {
-        continue;
-      }
-      let c = giToYCoCg(r.rgb);
-      let w = giUnpackHit(r.a).y + 1e-4;
-      first += c * w;
-      second += c * c * w;
+      let w = c.a + 1e-4;
+      first += c.rgb * w;
+      second += c.rgb * c.rgb * w;
       weight += w;
     }
   }
@@ -3212,7 +3264,7 @@ struct GiKept {
   age: f32,
   stands: bool,
 }
-fn giKeepLight(px: vec2i, depth: f32) -> GiKept {
+fn giKeepLight(px: vec2i, depth: f32, corner: vec2i) -> GiKept {
   let diffuse = textureLoad(gatherDiffuseTex, px, 0);
   let specular = textureLoad(gatherSpecularTex, px, 0);
   let reference = (view.flags & GI_VIEW_REFERENCE) != 0u;
@@ -3246,15 +3298,21 @@ fn giKeepLight(px: vec2i, depth: f32) -> GiKept {
   if (history.stands && hit.x > 0.0) {
     reflected = giReflectedBefore(px, depth, world, prev, c.w, hit.x, reflected);
   }
-  let r = giBlendReflection(px, depth, resolved.rgb, hit.y, reflected, history.specular.a, history.state.y, select(32.0, maxFrames, reference), !reference);
+  let r = giBlendReflection(px, corner, depth, resolved.rgb, hit.y, reflected, history.specular.a, history.state.y, select(32.0, maxFrames, reference), !reference);
   out.specular = vec4f(r.light, r.frames);
   out.noise = r.noise;
   return out;
 }
 @compute @workgroup_size(8, 8)
-fn gatherHistory(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_index) lid: u32) {
+fn gatherHistory(@builtin(global_invocation_id) id: vec3u, @builtin(workgroup_id) wid: vec3u, @builtin(local_invocation_index) lid: u32) {
   if (lid == 0u) {
     atomicStore(&historyResets, 0u);
+  }
+  let corner = vec2i(wid.xy * 8u) - vec2i(2);
+  if ((view.flags & GI_VIEW_REFLECTIONS) != 0u) {
+    for (var k = lid; k < 144u; k += 64u) {
+      giLoadNear(corner, k);
+    }
   }
   workgroupBarrier();
   let size = vec2u(view.size);
@@ -3266,7 +3324,7 @@ fn gatherHistory(@builtin(global_invocation_id) id: vec3u, @builtin(local_invoca
       textureStore(specularOut, px, vec4f(0.0));
       textureStore(stateOut, px, vec4f(0.0));
     } else {
-      let kept = giKeepLight(px, depth);
+      let kept = giKeepLight(px, depth, corner);
       if (!kept.stands) {
         atomicAdd(&historyResets, 1u);
       }

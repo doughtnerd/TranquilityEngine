@@ -12,6 +12,8 @@ const traces = f<(roughness: number, max: number, sky: boolean, planar: boolean)
 const quarter = f<(x: number, y: number, frame: number) => boolean>("giQuarterTraces");
 const sample = f<(ve: number[], alpha: number, u1: number, u2: number) => number[]>("giSampleVndf");
 const lobePdf = f<(alpha: number, nv: number, nh: number) => number>("giLobePdf");
+const lobeSide = f<(alpha: number, nv: number) => number>("giLobeSide");
+const ggxHalf = f<(n: number[], both: number[], alpha2: number) => number>("giGgxHalf");
 const ggxD = f<(alpha: number, nh: number) => number>("giGgxD");
 const basis = f<(n: number[]) => number[] | number[][]>("giBasis");
 const likeness = f<(depthGap: number, normalCos: number) => number>("giLikeness");
@@ -88,6 +90,21 @@ describe("traced reflections' rules (ADR 0784 §7)", () => {
       expect(h[2]).toBeGreaterThan(0.9999);
     }
     expect(ggxD(0.5, 1)).toBeGreaterThan(ggxD(0.5, 0.8));
+  });
+
+  it("says the same pdf in two factors, the one of the pixel and the one of the two directions' sum", () => {
+    const n = [0, 0, 1];
+    for (const alpha of [0.002, 0.04, 0.3, 1])
+      for (const eyeAt of [0.1, 0.8, 1.5])
+        for (const lightAt of [-0.1, -0.805, -1.4, 0.4]) {
+          const eye = [Math.sin(eyeAt), 0, Math.cos(eyeAt)];
+          const light = [Math.sin(lightAt), 0, Math.cos(lightAt)];
+          const both = eye.map((x, k) => x + light[k]!);
+          const whole = lobePdf(alpha, eye[2]!, both[2]! / norm(both));
+          expect(Math.abs((lobeSide(alpha, eye[2]!) * ggxHalf(n, both, alpha * alpha)) / whole - 1)).toBeLessThan(1e-6);
+        }
+    // a half vector behind the surface is as one along it
+    expect(ggxHalf(n, [0.1, 0, -0.5], 0.04)).toBeCloseTo(ggxD(0.2, 0), 9);
   });
 
   it("builds an orthonormal tangent frame around any normal, the normal its last column (T43)", () => {
