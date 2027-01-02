@@ -31,7 +31,7 @@ export const VIEWS = Object.freeze({
     play: (M, at, s) => {
       s.panel ??= M.SceneManager.activeScene.find("panel").getComponent(M.MeshRenderer);
       const left = at < 2 || at >= 8 ? 1 : at < 4 ? 0.7 : at < 6 ? 0.4 : 0;
-      if (s.left !== left) s.panel.setMaterialProperty("emission", [1, 0.91, 0.753, 1].map((c, i) => (i < 3 ? c * left ** (1 / 2.2) : c))); // an sRGB colour: this much of the light
+      if (s.left !== left) s.panel.setMaterialProperty("emission", [1, 0.91, 0.753, 1].map((c, i) => (i < 3 ? c * (12 * left) ** (1 / 2.2) : c))); // an sRGB colour, and the whole light: 12 is the material's intensity
       s.left = left;
     },
   },
@@ -48,17 +48,21 @@ export const VIEWS = Object.freeze({
   },
   "gi-sheet": {
     project: "gi3d", o: gather, settle: 20, seconds: 12, stills: [1, 4, 7, 11.5],
-    says: "a thin sheet stands in the tall block's place and turns for 8 s: the floor and the wall close beside it keep their light, no dark box round it (K138)",
+    says: "a thin sheet stands in the tall block's place and turns half round in 8 s: the floor and the wall close beside it keep their light, no dark box round it, and no old light is dragged over it (K138)",
     play: (M, at, s) => {
       s.sheet ??= M.SceneManager.activeScene.find("tall-block").transform;
       s.sheet.scale = [1.8, 0.04, 1.8];
-      s.sheet.eulerAngles = [35, 20 + Math.min(at, 8) * 22.5, 0];
+      s.sheet.eulerAngles = [0.6, 0.35 + (Math.min(at, 8) / 8) * Math.PI, 0]; // radians: half a turn
     },
   },
   "fog-shafts": {
-    project: "volumetric3d", o: {}, settle: 6, seconds: 10, stills: [1, 4, 7, 9.5],
-    says: "sunlit shafts fall through the slats and a blue cone under the lamp, the camera sliding right and back for 8 s: smooth edges, no blocks, no shimmer, and nothing left behind after it stops",
-    play: (M, at, s, hold) => hold(M.SceneManager.activeScene.find("camera"), [Math.sin((Math.min(at, 8) / 8) * Math.PI) * 1.5, 0, 0]),
+    project: "volumetric3d", o: {}, settle: 6, seconds: 12, stills: [1.5, 6, 9, 11.5],
+    says: "sunlit shafts fall through the slats and a blue cone under the lamp, with the fog's smoothing on as in a game; after 2 s the camera slides right and back for 8 s: smooth edges, no blocks, no shimmer, and nothing left behind after it stops",
+    play: (M, at, s, hold) => {
+      s.fog ??= M.SceneManager.activeScene.find("fog").getComponent(M.Fog);
+      s.fog.temporal = true; // the fixture has it off, for pictures that compare alike
+      hold(M.SceneManager.activeScene.find("camera"), [Math.sin((Math.max(Math.min(at, 10) - 2, 0) / 8) * Math.PI) * 1.5, 0, 0]);
+    },
   },
   "lod-paused": {
     project: "lodfade3d", o: {}, settle: 5, seconds: 8, stills: [2.15, 7],
