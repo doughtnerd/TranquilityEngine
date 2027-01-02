@@ -3078,3 +3078,7 @@ their own entries above.
 - **A light that goes out goes out evenly (K143; 2027-01-02).** The picture's lag is measured at the probes and shortens the pixels' history. The checks it
   can affect passed: 175 Vitest tests, 50 Rust tests, one typecheck, `--check`, and the 21 GI kernels through Tint, no messages. Lesson: K141's
   tests counted a wall that follows its light as a smudge; what makes a smudge is a pixel that leaves those around it. To be seen on the laptop.
+- **K143, second step (2027-01-02).** On the laptop the patch went in half the time but kept its hard edge: the spot where the change was found was dark at
+  once. It now fades as well, over two frames of history at least. A lamp that goes out is gone in about a quarter of a second, not in two frames; the
+  test that asked for the latter asks for the former now, and a new one holds the steepest step on the wall. Checks: 176 Vitest tests, 50 Rust tests, one
+  typecheck, `--check`, 21 GI kernels through Tint, no messages.
