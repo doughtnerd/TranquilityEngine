@@ -3096,3 +3096,11 @@ their own entries above.
 - **Lumen's gather stays, at twenty frames (K143; 2027-01-02, `8d05cd281` on the laptop).** Pixels over 5 levels: 2,283 at `medium` and 3,917 at `high`; the back wall
   is as calm as before the change (568 and 372), what is left is round the lamp. `gi-dim` fades with no patch. Lesson: read how Unreal does a thing
   before designing one; K114's memory in the probes, K141's and K143's tests for a change were three rounds of mending what Lumen does not have.
+- **Temporal anti-aliasing, brought forward from CM6 (D10′ without its upscaler; the owner: "Build it"; 2027-01-02).** After Karis 2014 and the settings TSR
+  documents: the planner moves a perspective camera's picture within its pixels, a compute pass before the tone map puts the frames together, 16 at most,
+  4 where it moves by a pixel a frame. What looks up the frame before (ambient occlusion, fog, GI, many lights, the sky) does so as if neither
+  frame were moved (`screen_pass.rs` `seen_before`). Crossfades, hashed cut-outs and impostors change their pattern each frame only under it. Gaps: 0821,
+  row 48. A pass of the host's that draws after the tone map with a camera's matrix (CM5's overlays) must take the move out, or it shakes.
+  The whole core batch, since it touches the planner, every pass with a history and the layout's number. Eleven tests changed for a picture that is moved, for
+  one pipeline more and for the new number. Lesson: the affected checks of K143 left out `render-core`'s `kernels` test, whose count of GI kernels (21, now
+  23) had been failing since; it is among them now.

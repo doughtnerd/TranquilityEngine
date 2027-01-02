@@ -2456,7 +2456,8 @@ describe("the core frame in a worker: a static cell and its HLOD proxy wait for 
       const s = surface(world, spawn);
       expect(await s.started).toBe(true);
       await untilDrawn(s, world);
-      await frames(s, world, 2);
+      // until the High tier's own kernels are made, two a frame: a proxy waits for every pipeline that is asked for
+      await frames(s, world, 40);
       took = [];
       return { world, route, proxies, s };
     }

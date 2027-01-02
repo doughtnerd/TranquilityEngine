@@ -213,8 +213,12 @@ describe("the World's rows on the core frame (task F3)", () => {
     expect(v.presentSurface[0]).toBeGreaterThan(0);
     expect(v.presentSurface[1]).toBe(v.presentSurface[0]);
     expect(Array.from(v.viewport.subarray(0, 4))).toEqual([0, 0, 1, 1]);
-    // A still camera has no motion: its previous view-projection is this frame's.
-    expect(Array.from(v.prevViewProjection.subarray(16, 32))).toEqual(Array.from(v.viewProjection.subarray(16, 32)));
+    // A still camera has no motion: its previous view-projection is this frame's, but for where each frame moves the
+    // picture within its pixels (the tier's TAA; an orthographic camera's is not moved).
+    const still = (clip: Float32Array, jitter: Float32Array, row: number): number[] =>
+      Array.from(clip.subarray(row * 16, row * 16 + 16), (value, i) => (i % 4 < 2 ? value - jitter[row * 2 + (i % 4)]! * clip[row * 16 + (i - (i % 4)) + 3]! : value));
+    still(v.prevViewProjection, v.prevJitter, 1).forEach((value, i) => expect(value).toBeCloseTo(still(v.viewProjection, v.jitter, 1)[i]!, 5));
+    expect(Array.from(v.prevViewProjection.subarray(0, 16))).toEqual(Array.from(v.viewProjection.subarray(0, 16)));
     for (const [row, camera] of [[0, map], [1, wide]] as const) {
       const mask = camera.cullingMask >>> 0;
       expect([p.kind[row], p.view[row], p.layerMaskLo[row], p.layerMaskHi[row], p.keyHash[row], p.loadMask[row]]).toEqual([PASS_KIND_GEOMETRY, row, mask & 0xffff, mask >>> 16, v.keyHash[row], 0]);

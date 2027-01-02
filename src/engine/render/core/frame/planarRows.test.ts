@@ -255,7 +255,8 @@ describe("what a mirrored view shows (task D13c)", () => {
     mirror({}, [12, 0, 0]);
     const [before] = await frame();
     renderSpace(world).moveTo(3072, 0, 0);
-    const [after] = await frame();
+    // (the eighth frame from it: its picture is moved within its pixels as that one's was)
+    const after = (await draw(8))[7]![0];
     expect([after!.eye[0], context.host.table(PROBE).position[rows()[0]! * 4]]).toEqual([12 - 3072, 12 - 3072]);
     for (const p of [[11, 1, 0], [13, 3, 4]] as V[]) {
       const [a, b] = [times(before!.clip, p), times(after!.clip, [p[0] - 3072, p[1], p[2]])];

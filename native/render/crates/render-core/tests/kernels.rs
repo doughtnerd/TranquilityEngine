@@ -145,7 +145,7 @@ fn composed(kernel: &Kernel) -> String {
 fn the_tables_hold_what_the_engine_binds() {
     let counts = MODULES.map(|(_, kernels, ..)| kernels.len());
     // the field's one kernel is four, a clipmap each; the colour history's second is one a level
-    assert_eq!(counts, [26, 4, 33, 21]);
+    assert_eq!(counts, [26, 4, 33, 23]);
     let every = || MODULES.into_iter().flat_map(|(_, kernels, ..)| kernels);
     let most = every().map(|kernel| kernel.bindings.len()).max();
     assert_eq!(most, Some(23));

@@ -183,8 +183,9 @@ describe("the core frame's draw calls and triangles (task S1)", () => {
     // then the kernels: the cull's two and the pyramid's twelve, made after every pipeline of the picture
     const picture = plain.frames[plain.colour - 1]!.made;
     expect(picture).toBeGreaterThan(0);
-    expect(plain.frames.at(-1)!.made).toBe(picture);
-    expect(culled.frames.at(-1)!.made).toBe(picture + 14);
+    // (and the anti-aliasing's kernel, which is asked for once there is a picture)
+    expect(plain.frames.at(-1)!.made).toBe(picture + 1);
+    expect(culled.frames.at(-1)!.made).toBe(picture + 15);
     // The cull begins once its two kernels are made. Until then every instance is drawn and each indirect draw states
     // its triangles whole (the 74 of the frame without the cull); from the kernel's first count read back the draws
     // state what it counted, which on the null device (no kernel runs) is none: the two fullscreen triangles are left.

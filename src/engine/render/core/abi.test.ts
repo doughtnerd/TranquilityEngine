@@ -126,13 +126,13 @@ describe("the version check (api-and-models.md section 4.3)", () => {
     // revision 13's); revision 15's number moved when D15a added the pass name `DECALS`, when
     // D13a added `environmentSettled`, when D11c added `AMBIENT_OCCLUSION` and `CONTACT_SHADOWS`, when D13b added
     // `probeCapture`, when D12b named `fogGrid` and its passes, when D8c1 added `DISTANCE_FIELD`, when D8c2 added `MANY_LIGHTS`, and when D8c3 added
-    // `GLOBAL_ILLUMINATION`
+    // `GLOBAL_ILLUMINATION`, and when D10′ added `TEMPORAL`
     const revision14 = 0x69e90505;
-    expect(ABI_VERSION).toBe(0x35705486);
-    expect(() => checkAbiVersion(revision14)).toThrow("the module reports ABI 0x69e90505, this engine was generated for ABI 0x35705486");
+    expect(ABI_VERSION).toBe(0x775c3905);
+    expect(() => checkAbiVersion(revision14)).toThrow("the module reports ABI 0x69e90505, this engine was generated for ABI 0x775c3905");
     expect(() => checkAbiVersion(revision14 | 0)).toThrow("npm run build:render");
     // and a revision 15 module against a host generated for revision 14
-    expect(() => checkAbiVersion(ABI_VERSION, revision14)).toThrow("the module reports ABI 0x35705486");
+    expect(() => checkAbiVersion(ABI_VERSION, revision14)).toThrow("the module reports ABI 0x775c3905");
   });
 });
 
