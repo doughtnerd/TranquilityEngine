@@ -3040,4 +3040,7 @@ their own entries above.
 - **A glowing panel lights the World by its size, and a turned slab no longer blocks light beside itself (K136, K138; 2027-01-02).** Both are in the shared
   kernels; the findings table has the numbers. Lessons: a test that turns a thing found a fault the upright scenes never could, since a distance
   bounded by the world box is exact for what stands upright; and a hit's tolerance (half a field voxel) widens whatever it is used to measure, so what
-  counts areas has to go closer. Found on the way and open: moving things are not in the lighting voxels (K137).
+  counts areas has to go closer.
+- **Moving things are in the lighting voxels (K137; 2027-01-02).** Found while K136's kernel was read: they gave off and sent on nothing while they moved,
+  and left their colour and glow where they set out. Every brick a mover touches now finds its faces each frame, which the GPU time is still to be
+  measured for.

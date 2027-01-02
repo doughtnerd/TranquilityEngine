@@ -9,8 +9,9 @@
  * - `voxelSurface` (T22): one workgroup a brick the field merged this frame finds, for each lighting voxel inside it
  *   and each of its six faces, the instance a ray entering through that face meets first and how deep (Lumen p. 80–83:
  *   24 bits of instance, 8 of depth; here 20 and 6, and 6 for the share of the face that glows, K136), from the
- *   brick's own instance list (`instanceDistance.ts`). Bricks rebuilt from
- *   their stash (`FROM_STASH`, `RESTORE`) keep their surfaces: their list holds the movers only.
+ *   brick's own instance list (`instanceDistance.ts`). Where moving things touch a brick its still faces are kept, a
+ *   slot for each of the field's stash behind the clipmaps' words, and the moving things are laid over them each frame;
+ *   the last one gone, they come back (`STASH_STILL`, `FROM_STASH`, `RESTORE`; K137).
  * - `voxelLight` (T26): one invocation a face in this frame's phase lights the surface it sees: the sun with a field
  *   shadow ray, `voxelLights` local lights drawn from its grid cell by a weighted reservoir with a shadow ray each, and
  *   the world probes' irradiance (one bounce a frame, so bounces build up over frames, as Lumen's). Emission is not
@@ -24,7 +25,7 @@
  *   layout (`probeVolume/pack.ts`), unwrapping the toroidal grid, so every probe-volume reader reads the world probes.
  *
  * Buffers (storage): `voxelSurface` and `voxelRadiance` hold `4 × 6 × N³` words (faces' slabs side by side, the
- * clipmaps one after another; one word a face: `layout.ts`' `VOXEL_SURFACE`, and radiance as `giPackRadiance`), not
+ * clipmaps one after another; the surfaces' stash behind them; one word a face: `layout.ts`' `VOXEL_SURFACE`, and radiance as `giPackRadiance`), not
  * 3D textures: 6N exceeds `maxTextureDimension3D` at 48 and up, and a read-write `rgba16float` storage texture isn't
  * core WebGPU. `probeData` holds `PROBE_WORDS` words a probe (64 radiance words, 12 SH floats, the `WORLD_PROBE`
  * state, then its 64 hit distances as 32 pairs of halves: ADR 0784 §5's "radiance and hit distance", which the rays
@@ -594,12 +595,34 @@ fn lightGrid(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) 
 
 // --- voxelSurface ---------------------------------------------------------------------------------------------------
 
+// Which instances of a brick's list a face is asked of.
+const GI_SEE_ALL: u32 = 0u;
+const GI_SEE_STILL: u32 = 1u;
+const GI_SEE_MOVING: u32 = 2u;
+
+// What a face sees: its surface word, and the share of the face that sees anything at all.
+struct GiSeen {
+  word: u32,
+  covered: f32,
+}
+
+fn giIsSeen(row: u32, which: u32) -> bool {
+  return which == GI_SEE_ALL || ((instances[row].flags & FIELD_INSTANCE_FLAG_MOVING) != 0u) == (which == GI_SEE_MOVING);
+}
+
+fn giIsEmitter(row: u32) -> bool {
+  return (instances[row].flags & FIELD_INSTANCE_FLAG_EMISSIVE) != 0u;
+}
+
 // The instance of a brick's list nearest to p (x; GI_NONE: none within cap) and its distance's bits (y).
-fn giNearestInstance(first: u32, count: u32, k: u32, p: vec3f, fieldVoxel: f32, cap: f32) -> vec2u {
+fn giNearestInstance(first: u32, count: u32, k: u32, p: vec3f, fieldVoxel: f32, cap: f32, which: u32) -> vec2u {
   var nearest = cap;
   var row = GI_NONE;
   for (var i = 0u; i < count; i++) {
     let r = pairs[first + i];
+    if (!giIsSeen(r, which)) {
+      continue;
+    }
     let d = fieldInstanceDistance(r, p, fieldVoxel, cap, k);
     if (d < nearest) {
       nearest = d;
@@ -614,17 +637,17 @@ const GI_SHARE_RAYS: u32 = 8u;
 const GI_SHARE_STEPS: u32 = 24u;
 
 // What the face f of the voxel (voxel metres wide, in clipmap k) whose middle is entry sees, from the brick's list of
-// count instances from first: a VOXEL_SURFACE word. The instance the ray through its middle meets first, to half a
+// count instances from first, of which only those which says: a VOXEL_SURFACE word. The instance the ray through its middle meets first, to half a
 // field voxel; but where an emitter stands in the voxel, rays all over the face say how much of what it sees is the
 // emitter, and a face that sees any of it is the emitter's, by that share. So the light a World takes of a panel is its
 // area's wherever it stands on the grid (K136): by the middle alone a 1.4 m2 panel was 1.1 to 4.6 m2 of 1 m voxels.
-fn giFaceSurface(first: u32, count: u32, k: u32, entry: vec3f, f: u32, fieldVoxel: f32, voxel: f32) -> u32 {
+fn giFaceSurface(first: u32, count: u32, k: u32, entry: vec3f, f: u32, fieldVoxel: f32, voxel: f32, which: u32) -> GiSeen {
   let normal = giFaceNormal(f);
   let cap = voxel * 2.0;
   var found = GI_SURFACE_EMPTY;
   var t = 0.0;
   for (var step = 0u; step < 8u && t <= voxel; step++) {
-    let at = giNearestInstance(first, count, k, entry - normal * t, fieldVoxel, cap);
+    let at = giNearestInstance(first, count, k, entry - normal * t, fieldVoxel, cap, which);
     let nearest = bitcast<f32>(at.y);
     if (at.x != GI_NONE && nearest < fieldVoxel * 0.5) {
       found = giSurfaceWord(at.x, t / voxel, 1.0);
@@ -638,12 +661,12 @@ fn giFaceSurface(first: u32, count: u32, k: u32, entry: vec3f, f: u32, fieldVoxe
   var glows = false;
   for (var i = 0u; i < count; i++) {
     let r = pairs[first + i];
-    if ((instances[r].flags & FIELD_INSTANCE_FLAG_EMISSIVE) != 0u) {
+    if (giIsEmitter(r) && giIsSeen(r, which)) {
       glows = glows || (all(instances[r].boxMin <= middle + reach) && all(instances[r].boxMax >= middle - reach));
     }
   }
   if (!glows) {
-    return found;
+    return GiSeen(found, select(1.0, 0.0, found == GI_SURFACE_EMPTY));
   }
   let across = abs(normal.yzx);
   let up = abs(normal.zxy);
@@ -659,7 +682,7 @@ fn giFaceSurface(first: u32, count: u32, k: u32, entry: vec3f, f: u32, fieldVoxe
     var s = 0.0;
     var at = vec2u(GI_NONE, 0u);
     for (var step = 0u; step < GI_SHARE_STEPS; step++) {
-      at = giNearestInstance(first, count, k, start - normal * s, fieldVoxel, cap);
+      at = giNearestInstance(first, count, k, start - normal * s, fieldVoxel, cap, which);
       if (bitcast<f32>(at.y) < fieldVoxel * 0.1 || s >= voxel) {
         break;
       }
@@ -669,7 +692,7 @@ fn giFaceSurface(first: u32, count: u32, k: u32, entry: vec3f, f: u32, fieldVoxe
       continue;
     }
     seen += 1.0;
-    if ((instances[at.x].flags & FIELD_INSTANCE_FLAG_EMISSIVE) == 0u) {
+    if (!giIsEmitter(at.x)) {
       continue;
     }
     lit += 1.0;
@@ -683,14 +706,35 @@ fn giFaceSurface(first: u32, count: u32, k: u32, entry: vec3f, f: u32, fieldVoxe
       votes -= 1u;
     }
   }
+  let covered = seen / f32(GI_SHARE_RAYS * GI_SHARE_RAYS);
   if (lit == 0.0) {
     // The middle's ray may have stopped beside the emitter, half a field voxel off its edge.
-    if (found != GI_SURFACE_EMPTY && (instances[found & GI_SURFACE_INSTANCE_MASK].flags & FIELD_INSTANCE_FLAG_EMISSIVE) != 0u) {
-      return giSurfaceWord(found, giSurfaceDepth(found), 0.0);
+    if (found != GI_SURFACE_EMPTY && giIsEmitter(found & GI_SURFACE_INSTANCE_MASK)) {
+      return GiSeen(giSurfaceWord(found, giSurfaceDepth(found), 0.0), covered);
     }
-    return found;
+    return GiSeen(found, covered);
   }
-  return giSurfaceWord(emitter, depths / (lit * voxel), lit / seen);
+  return GiSeen(giSurfaceWord(emitter, depths / (lit * voxel), lit / seen), covered);
+}
+
+// The surface word of a face that sees still of the still things and moving of those that move: the nearer one's; but an
+// emitter is not lost behind or before another thing that fills the rest of the face, so it holds the face by its share.
+fn giSurfaceOver(still: u32, moving: GiSeen) -> u32 {
+  if (moving.word == GI_SURFACE_EMPTY) {
+    return still;
+  }
+  if (still == GI_SURFACE_EMPTY) {
+    return moving.word;
+  }
+  let depth = giSurfaceDepth(moving.word);
+  if (giIsEmitter(moving.word & GI_SURFACE_INSTANCE_MASK)) {
+    let share = giSurfaceShare(moving.word) * moving.covered;
+    if (giIsEmitter(still & GI_SURFACE_INSTANCE_MASK) && giSurfaceShare(still) > share) {
+      return still;
+    }
+    return giSurfaceWord(moving.word, depth, share);
+  }
+  return select(still, moving.word, depth <= giSurfaceDepth(still));
 }
 
 @compute @workgroup_size(${GI_WORKGROUP})
@@ -700,9 +744,9 @@ fn voxelSurface(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_inde
     return;
   }
   let brick = bricks[wid.x];
-  if ((brick.coord & (FIELD_BRICK_FROM_STASH | FIELD_BRICK_RESTORE)) != 0u) {
-    return;
-  }
+  let fromStash = (brick.coord & FIELD_BRICK_FROM_STASH) != 0u;
+  let stashStill = (brick.coord & FIELD_BRICK_STASH_STILL) != 0u;
+  let restore = (brick.coord & FIELD_BRICK_RESTORE) != 0u;
   let coord = fieldUnpackBrickCoord(brick.coord);
   let k = coord.w;
   let c = params.voxelClipmaps[k];
@@ -723,7 +767,23 @@ fn voxelSurface(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_inde
     let w = worldBrick * i32(m) + local;
     let normal = giFaceNormal(f);
     let entry = (vec3f(w) + vec3f(0.5) + normal * 0.5) * c.voxel;
-    surfaceWords[giFaceWord(k, w, f)] = giFaceSurface(brick.firstPair, brick.pairs, k, entry, f, fieldVoxel, c.voxel);
+    let word = giFaceWord(k, w, f);
+    if (!(fromStash || stashStill || restore)) {
+      surfaceWords[word] = giFaceSurface(brick.firstPair, brick.pairs, k, entry, f, fieldVoxel, c.voxel, GI_SEE_ALL).word;
+      continue;
+    }
+    // A brick the field keeps the still content of: so are its still faces kept, and the moving things are laid over
+    // them each frame (K137).
+    let kept = giClipmapBase(4u) + brick.stash * tasks + task;
+    if (stashStill) {
+      surfaceWords[kept] = giFaceSurface(brick.firstPair, brick.pairs, k, entry, f, fieldVoxel, c.voxel, GI_SEE_STILL).word;
+    }
+    let still = surfaceWords[kept];
+    if (restore) {
+      surfaceWords[word] = still;
+    } else {
+      surfaceWords[word] = giSurfaceOver(still, giFaceSurface(brick.firstPair, brick.pairs, k, entry, f, fieldVoxel, c.voxel, GI_SEE_MOVING));
+    }
   }
 }
 

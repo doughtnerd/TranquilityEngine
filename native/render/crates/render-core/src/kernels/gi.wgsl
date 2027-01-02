@@ -1322,11 +1322,27 @@ fn lightGrid(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) 
   }
   cells[first] = count;
 }
-fn giNearestInstance(first: u32, count: u32, k: u32, p: vec3f, fieldVoxel: f32, cap: f32) -> vec2u {
+const GI_SEE_ALL: u32 = 0u;
+const GI_SEE_STILL: u32 = 1u;
+const GI_SEE_MOVING: u32 = 2u;
+struct GiSeen {
+  word: u32,
+  covered: f32,
+}
+fn giIsSeen(row: u32, which: u32) -> bool {
+  return which == GI_SEE_ALL || ((instances[row].flags & FIELD_INSTANCE_FLAG_MOVING) != 0u) == (which == GI_SEE_MOVING);
+}
+fn giIsEmitter(row: u32) -> bool {
+  return (instances[row].flags & FIELD_INSTANCE_FLAG_EMISSIVE) != 0u;
+}
+fn giNearestInstance(first: u32, count: u32, k: u32, p: vec3f, fieldVoxel: f32, cap: f32, which: u32) -> vec2u {
   var nearest = cap;
   var row = GI_NONE;
   for (var i = 0u; i < count; i++) {
     let r = pairs[first + i];
+    if (!giIsSeen(r, which)) {
+      continue;
+    }
     let d = fieldInstanceDistance(r, p, fieldVoxel, cap, k);
     if (d < nearest) {
       nearest = d;
@@ -1337,13 +1353,13 @@ fn giNearestInstance(first: u32, count: u32, k: u32, p: vec3f, fieldVoxel: f32, 
 }
 const GI_SHARE_RAYS: u32 = 8u;
 const GI_SHARE_STEPS: u32 = 24u;
-fn giFaceSurface(first: u32, count: u32, k: u32, entry: vec3f, f: u32, fieldVoxel: f32, voxel: f32) -> u32 {
+fn giFaceSurface(first: u32, count: u32, k: u32, entry: vec3f, f: u32, fieldVoxel: f32, voxel: f32, which: u32) -> GiSeen {
   let normal = giFaceNormal(f);
   let cap = voxel * 2.0;
   var found = GI_SURFACE_EMPTY;
   var t = 0.0;
   for (var step = 0u; step < 8u && t <= voxel; step++) {
-    let at = giNearestInstance(first, count, k, entry - normal * t, fieldVoxel, cap);
+    let at = giNearestInstance(first, count, k, entry - normal * t, fieldVoxel, cap, which);
     let nearest = bitcast<f32>(at.y);
     if (at.x != GI_NONE && nearest < fieldVoxel * 0.5) {
       found = giSurfaceWord(at.x, t / voxel, 1.0);
@@ -1356,12 +1372,12 @@ fn giFaceSurface(first: u32, count: u32, k: u32, entry: vec3f, f: u32, fieldVoxe
   var glows = false;
   for (var i = 0u; i < count; i++) {
     let r = pairs[first + i];
-    if ((instances[r].flags & FIELD_INSTANCE_FLAG_EMISSIVE) != 0u) {
+    if (giIsEmitter(r) && giIsSeen(r, which)) {
       glows = glows || (all(instances[r].boxMin <= middle + reach) && all(instances[r].boxMax >= middle - reach));
     }
   }
   if (!glows) {
-    return found;
+    return GiSeen(found, select(1.0, 0.0, found == GI_SURFACE_EMPTY));
   }
   let across = abs(normal.yzx);
   let up = abs(normal.zxy);
@@ -1376,7 +1392,7 @@ fn giFaceSurface(first: u32, count: u32, k: u32, entry: vec3f, f: u32, fieldVoxe
     var s = 0.0;
     var at = vec2u(GI_NONE, 0u);
     for (var step = 0u; step < GI_SHARE_STEPS; step++) {
-      at = giNearestInstance(first, count, k, start - normal * s, fieldVoxel, cap);
+      at = giNearestInstance(first, count, k, start - normal * s, fieldVoxel, cap, which);
       if (bitcast<f32>(at.y) < fieldVoxel * 0.1 || s >= voxel) {
         break;
       }
@@ -1386,7 +1402,7 @@ fn giFaceSurface(first: u32, count: u32, k: u32, entry: vec3f, f: u32, fieldVoxe
       continue;
     }
     seen += 1.0;
-    if ((instances[at.x].flags & FIELD_INSTANCE_FLAG_EMISSIVE) == 0u) {
+    if (!giIsEmitter(at.x)) {
       continue;
     }
     lit += 1.0;
@@ -1400,13 +1416,31 @@ fn giFaceSurface(first: u32, count: u32, k: u32, entry: vec3f, f: u32, fieldVoxe
       votes -= 1u;
     }
   }
+  let covered = seen / f32(GI_SHARE_RAYS * GI_SHARE_RAYS);
   if (lit == 0.0) {
-    if (found != GI_SURFACE_EMPTY && (instances[found & GI_SURFACE_INSTANCE_MASK].flags & FIELD_INSTANCE_FLAG_EMISSIVE) != 0u) {
-      return giSurfaceWord(found, giSurfaceDepth(found), 0.0);
+    if (found != GI_SURFACE_EMPTY && giIsEmitter(found & GI_SURFACE_INSTANCE_MASK)) {
+      return GiSeen(giSurfaceWord(found, giSurfaceDepth(found), 0.0), covered);
     }
-    return found;
+    return GiSeen(found, covered);
   }
-  return giSurfaceWord(emitter, depths / (lit * voxel), lit / seen);
+  return GiSeen(giSurfaceWord(emitter, depths / (lit * voxel), lit / seen), covered);
+}
+fn giSurfaceOver(still: u32, moving: GiSeen) -> u32 {
+  if (moving.word == GI_SURFACE_EMPTY) {
+    return still;
+  }
+  if (still == GI_SURFACE_EMPTY) {
+    return moving.word;
+  }
+  let depth = giSurfaceDepth(moving.word);
+  if (giIsEmitter(moving.word & GI_SURFACE_INSTANCE_MASK)) {
+    let share = giSurfaceShare(moving.word) * moving.covered;
+    if (giIsEmitter(still & GI_SURFACE_INSTANCE_MASK) && giSurfaceShare(still) > share) {
+      return still;
+    }
+    return giSurfaceWord(moving.word, depth, share);
+  }
+  return select(still, moving.word, depth <= giSurfaceDepth(still));
 }
 @compute @workgroup_size(64)
 fn voxelSurface(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) lid: u32) {
@@ -1415,9 +1449,9 @@ fn voxelSurface(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_inde
     return;
   }
   let brick = bricks[wid.x];
-  if ((brick.coord & (FIELD_BRICK_FROM_STASH | FIELD_BRICK_RESTORE)) != 0u) {
-    return;
-  }
+  let fromStash = (brick.coord & FIELD_BRICK_FROM_STASH) != 0u;
+  let stashStill = (brick.coord & FIELD_BRICK_STASH_STILL) != 0u;
+  let restore = (brick.coord & FIELD_BRICK_RESTORE) != 0u;
   let coord = fieldUnpackBrickCoord(brick.coord);
   let k = coord.w;
   let c = params.voxelClipmaps[k];
@@ -1438,7 +1472,21 @@ fn voxelSurface(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_inde
     let w = worldBrick * i32(m) + local;
     let normal = giFaceNormal(f);
     let entry = (vec3f(w) + vec3f(0.5) + normal * 0.5) * c.voxel;
-    surfaceWords[giFaceWord(k, w, f)] = giFaceSurface(brick.firstPair, brick.pairs, k, entry, f, fieldVoxel, c.voxel);
+    let word = giFaceWord(k, w, f);
+    if (!(fromStash || stashStill || restore)) {
+      surfaceWords[word] = giFaceSurface(brick.firstPair, brick.pairs, k, entry, f, fieldVoxel, c.voxel, GI_SEE_ALL).word;
+      continue;
+    }
+    let kept = giClipmapBase(4u) + brick.stash * tasks + task;
+    if (stashStill) {
+      surfaceWords[kept] = giFaceSurface(brick.firstPair, brick.pairs, k, entry, f, fieldVoxel, c.voxel, GI_SEE_STILL).word;
+    }
+    let still = surfaceWords[kept];
+    if (restore) {
+      surfaceWords[word] = still;
+    } else {
+      surfaceWords[word] = giSurfaceOver(still, giFaceSurface(brick.firstPair, brick.pairs, k, entry, f, fieldVoxel, c.voxel, GI_SEE_MOVING));
+    }
   }
 }
 const GI_VOXEL_LIGHTS_MAX: u32 = 4u;

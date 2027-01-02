@@ -846,7 +846,7 @@ fn faces_down(module: &mut Evaluator, voxel: f32, at: [f32; 2]) -> Vec<u32> {
     for z in first[1]..=last[1] {
         for x in first[0]..=last[0] {
             let entry = [(x as f32 + 0.5) * voxel, layer * voxel, (z as f32 + 0.5) * voxel];
-            let arguments: Vec<u32> = [0, 2, 0].into_iter().chain(bits(&entry)).chain([DOWN]).chain(bits(&[voxel * FIELD, voxel])).collect();
+            let arguments: Vec<u32> = [0, 2, 0].into_iter().chain(bits(&entry)).chain([DOWN]).chain(bits(&[voxel * FIELD, voxel])).chain([0]).collect();
             words.push(word(module.call("giFaceSurface", &arguments)[0]));
         }
     }
@@ -901,4 +901,67 @@ fn a_black_panel_does_not_blacken_the_ceiling_it_hangs_from() {
     assert_eq!(ask(full, 63), [0.0; 3]);
     assert_eq!(ask(NONE, 21), [0.0; 3], "nothing beside it");
     assert_eq!(ask(1 | 21 << 26, 21), [0.0; 3], "only the panel beside it");
+}
+
+/// `INSTANCE_FLAGS.MOVING`, and `BRICK_COORD`'s marks.
+const MOVING: u32 = 1;
+const STASH_STILL: u32 = 1 << 26;
+const FROM_STASH: u32 = 1 << 27;
+const RESTORE: u32 = 1 << 28;
+
+/// The lighting voxels follow a thing that moves: while it is in a brick its faces are there, where it now is and as much
+/// of them as it covers, and once it has gone the brick's are those of the still things again (fault K137: they kept what
+/// it was where it set out, and never saw it after).
+#[test]
+fn the_voxels_see_a_thing_that_moves_and_forget_it_when_it_has_gone() {
+    // one clipmap of 16³ voxels of 1 m, in bricks of 2³; its brick (1, 1, 1), and a floor at 2.5 m
+    let (size, side, slot) = (16u32, 2u32, 1u32);
+    let mut module = module("VOXEL_SURFACE");
+    let mut params = vec![0u32; module.words_of("params").expect("the params")];
+    for map in 0..4 {
+        (params[map * 12 + 3], params[map * 12 + 7]) = (1f32.to_bits(), if map == 0 { size } else { 0 });
+    }
+    (params[124], params[125]) = (1, side);
+    module.bind("params", params);
+    let (faces, kept) = ((size.pow(3) * 6) as usize, (side.pow(3) * 6) as usize);
+    module.bind("surfaceWords", vec![NONE; faces + 2 * kept]);
+    let floor = box_row([3.0, 2.25, 3.0], [8.0, 0.5, 8.0], false);
+    let mut run = |mark: u32, lamp: Option<[f32; 3]>, pairs: &[u32]| {
+        let mut row = box_row(lamp.unwrap_or([90.0; 3]), [0.5; 3], true);
+        row[22] |= MOVING;
+        module.bind("instances", [floor, row].concat());
+        module.bind("pairs", [pairs, &[0]].concat());
+        // `FieldBrick`: where it is and how it is made, its list, and its slot
+        module.bind("bricks", vec![1 | 1 << 8 | 1 << 16 | mark, 0, pairs.len() as u32, slot]);
+        for thread in 0..64 {
+            module.call("voxelSurface", &[0, 0, 0, thread]);
+        }
+        let words: Vec<u32> = module.held("surfaceWords").into_iter().map(word).collect();
+        move |[x, y, z]: [u32; 3], face: u32| words[(face * size.pow(3) + x + size * (y + size * z)) as usize]
+    };
+    let (up, west) = (2, 1);
+    let row = |word: u32| word & 0xfffff;
+    let still = run(0, None, &[0]);
+    assert_eq!(row(still([2, 2, 2], up)), 0, "the floor from above");
+    assert_eq!(still([2, 3, 2], up), NONE, "and nothing in the air");
+
+    // it sets out, in the air over the floor
+    let first = run(STASH_STILL, Some([2.5, 3.4, 2.5]), &[0, 1]);
+    assert_eq!(row(first([2, 3, 2], up)), 1, "the lamp");
+    assert_eq!(first([2, 2, 2], up), still([2, 2, 2], up), "the floor under it");
+    // over the next voxel, down on the floor: a quarter of that face is its
+    let second = run(FROM_STASH, Some([3.5, 2.75, 2.5]), &[1]);
+    assert_eq!(second([2, 3, 2], up), NONE, "it has left");
+    assert_eq!(row(second([3, 2, 2], up)), 1);
+    let share = (second([3, 2, 2], up) >> 26) as f32 / 63.0;
+    assert!((share - 0.25).abs() < 0.04, "{share} of the floor's face is the lamp");
+    assert_eq!(row(second([3, 2, 2], west)), 1, "and of its side");
+    // and it has gone
+    let last = run(RESTORE, None, &[]);
+    for face in 0..6 {
+        for at in 0..8 {
+            let voxel = [2 + at % 2, 2 + at / 2 % 2, 2 + at / 4];
+            assert_eq!(last(voxel, face), still(voxel, face), "{voxel:?}, face {face}");
+        }
+    }
 }

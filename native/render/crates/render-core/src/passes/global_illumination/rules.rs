@@ -78,7 +78,9 @@ pub fn of(frame: &FrameContext) -> Option<Rules> {
 fn fits(tier: &Tier, sizes: &Sizes) -> bool {
     let words = |name: &str| tier.buffer(name).map_or(0, |made| made.bytes([1; 2]) / 4);
     let (faces, probes) = (sizes.voxels().pow(3) * layout::VOXEL_FACES, sizes.probes() * layout::PROBE_WORDS);
-    words("gi.voxel_surface") == u64::from(faces) * CLIPMAPS as u64
+    // (behind the surfaces, those the field's stash keeps)
+    words("gi.voxel_surface") >= u64::from(faces) * CLIPMAPS as u64
+        && words("gi.voxel_radiance") == u64::from(faces) * CLIPMAPS as u64
         && words("gi.probes") == u64::from(probes) * CLIPMAPS as u64
         && words("gi.schedule") == u64::from(sizes.probes_per_frame)
 }

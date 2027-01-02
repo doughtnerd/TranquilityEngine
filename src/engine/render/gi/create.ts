@@ -141,7 +141,8 @@ class GpuGlobalIllumination implements GlobalIllumination {
       materials: storage("materials", this.materialRows * GI_MATERIAL.WORDS * 4),
       lights: storage("lights", this.lightRows * GI_LIGHT.WORDS * 4),
       cells: storage("cells", cells * (CELL_LIGHTS + 1) * 4),
-      surface: storage("voxelSurface", FIELD_CLIPMAPS * VOXEL_FACES * n ** 3 * 4),
+      // (behind the clipmaps' faces, the still ones of the bricks whose still content the field keeps in its stash)
+      surface: storage("voxelSurface", (FIELD_CLIPMAPS * n ** 3 + fieldRules.stashBricks * world.voxelsPerBrick ** 3) * VOXEL_FACES * 4),
       radiance: storage("voxelRadiance", FIELD_CLIPMAPS * VOXEL_FACES * n ** 3 * 4),
       probes: storage("probes", this.world.probeTotal * PROBE_WORDS * 4),
       schedule: storage("schedule", this.world.schedule.length * 4),

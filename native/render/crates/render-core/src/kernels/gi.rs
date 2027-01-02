@@ -24,7 +24,7 @@ pub const LIGHT_GRID: Kernel = Kernel {
     workgroup: [64, 1, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 62661]],
+    parts: &[[0, 64485]],
     module: 1,
     bindings: &[
         Binding::new(0, Source::Graph("gi.params"), Bind::Uniform),
@@ -40,7 +40,7 @@ pub const VOXEL_SURFACE: Kernel = Kernel {
     workgroup: [64, 1, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 62661]],
+    parts: &[[0, 64485]],
     module: 1,
     bindings: &[
         Binding::new(0, Source::Graph("gi.params"), Bind::Uniform),
@@ -70,7 +70,7 @@ pub const VOXEL_LIGHT: Kernel = Kernel {
     workgroup: [64, 1, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 62661]],
+    parts: &[[0, 64485]],
     module: 1,
     bindings: &[
         Binding::new(0, Source::Graph("gi.params"), Bind::Uniform),
@@ -101,7 +101,7 @@ pub const PROBE_TRACE: Kernel = Kernel {
     workgroup: [64, 1, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 62661]],
+    parts: &[[0, 64485]],
     module: 1,
     bindings: &[
         Binding::new(0, Source::Graph("gi.params"), Bind::Uniform),
@@ -132,7 +132,7 @@ pub const PROBE_PUBLISH: Kernel = Kernel {
     workgroup: [64, 1, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 62661]],
+    parts: &[[0, 64485]],
     module: 1,
     bindings: &[
         Binding::new(0, Source::Graph("gi.params"), Bind::Uniform),
@@ -151,7 +151,7 @@ pub const COLOR_COPY: Kernel = Kernel {
     workgroup: [8, 8, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[62661, 63856]],
+    parts: &[[64485, 65680]],
     module: 2,
     bindings: &[
         Binding::new(0, Source::GraphOfView("scene_colour"), sampled(LOADED, TextureViewDimension::D2)),
@@ -167,7 +167,7 @@ pub const COLOR_DOWN_0: Kernel = Kernel {
     workgroup: [8, 8, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[62661, 63856]],
+    parts: &[[64485, 65680]],
     module: 2,
     bindings: &[
         Binding::new(0, Source::GraphOfView("gi.color_history"), sampled(LOADED, TextureViewDimension::D2)).part(Subresource::WHOLE.at_mip(0)),
@@ -183,7 +183,7 @@ pub const COLOR_DOWN_1: Kernel = Kernel {
     workgroup: [8, 8, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[62661, 63856]],
+    parts: &[[64485, 65680]],
     module: 2,
     bindings: &[
         Binding::new(0, Source::GraphOfView("gi.color_history"), sampled(LOADED, TextureViewDimension::D2)).part(Subresource::WHOLE.at_mip(1)),
@@ -199,7 +199,7 @@ pub const COLOR_DOWN_2: Kernel = Kernel {
     workgroup: [8, 8, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[62661, 63856]],
+    parts: &[[64485, 65680]],
     module: 2,
     bindings: &[
         Binding::new(0, Source::GraphOfView("gi.color_history"), sampled(LOADED, TextureViewDimension::D2)).part(Subresource::WHOLE.at_mip(2)),
@@ -215,7 +215,7 @@ pub const COLOR_DOWN_3: Kernel = Kernel {
     workgroup: [8, 8, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[62661, 63856]],
+    parts: &[[64485, 65680]],
     module: 2,
     bindings: &[
         Binding::new(0, Source::GraphOfView("gi.color_history"), sampled(LOADED, TextureViewDimension::D2)).part(Subresource::WHOLE.at_mip(3)),
@@ -231,7 +231,7 @@ pub const COLOR_DOWN_4: Kernel = Kernel {
     workgroup: [8, 8, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[62661, 63856]],
+    parts: &[[64485, 65680]],
     module: 2,
     bindings: &[
         Binding::new(0, Source::GraphOfView("gi.color_history"), sampled(LOADED, TextureViewDimension::D2)).part(Subresource::WHOLE.at_mip(4)),
@@ -247,7 +247,7 @@ pub const SCREEN_PROBE_PLACE: Kernel = Kernel {
     workgroup: [8, 8, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 62661], [63856, 133665]],
+    parts: &[[0, 64485], [65680, 135489]],
     module: 3,
     bindings: &[
         Binding::new(200, Source::GraphOfView("gi.view"), Bind::Uniform),
@@ -265,7 +265,7 @@ pub const SCREEN_PROBE_TRACE: Kernel = Kernel {
     workgroup: [64, 1, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 62661], [63856, 133665]],
+    parts: &[[0, 64485], [65680, 135489]],
     module: 3,
     bindings: &[
         Binding::new(0, Source::Graph("gi.params"), Bind::Uniform),
@@ -299,7 +299,7 @@ pub const SCREEN_PROBE_FILTER: Kernel = Kernel {
     workgroup: [64, 1, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 62661], [63856, 133665]],
+    parts: &[[0, 64485], [65680, 135489]],
     module: 3,
     bindings: &[
         Binding::new(13, Source::Graph("gi.solid_angles"), Bind::StorageRead),
@@ -316,7 +316,7 @@ pub const GATHER_INTEGRATE: Kernel = Kernel {
     workgroup: [8, 8, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 62661], [63856, 133665]],
+    parts: &[[0, 64485], [65680, 135489]],
     module: 3,
     bindings: &[
         Binding::new(0, Source::Graph("gi.params"), Bind::Uniform),
@@ -341,7 +341,7 @@ pub const REFLECTION_TRACE: Kernel = Kernel {
     workgroup: [8, 8, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 62661], [63856, 133665]],
+    parts: &[[0, 64485], [65680, 135489]],
     module: 3,
     bindings: &[
         Binding::new(0, Source::Graph("gi.params"), Bind::Uniform),
@@ -377,7 +377,7 @@ pub const REFLECTION_RESOLVE: Kernel = Kernel {
     workgroup: [8, 8, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 62661], [63856, 133665]],
+    parts: &[[0, 64485], [65680, 135489]],
     module: 3,
     bindings: &[
         Binding::new(200, Source::GraphOfView("gi.view"), Bind::Uniform),
@@ -398,7 +398,7 @@ pub const GATHER_HISTORY: Kernel = Kernel {
     workgroup: [8, 8, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 62661], [63856, 133665]],
+    parts: &[[0, 64485], [65680, 135489]],
     module: 3,
     bindings: &[
         Binding::new(8, Source::Graph("gi.counters"), Bind::StorageReadWrite),
@@ -425,7 +425,7 @@ pub const DIFFUSE_BILATERAL: Kernel = Kernel {
     workgroup: [8, 8, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 62661], [63856, 133665]],
+    parts: &[[0, 64485], [65680, 135489]],
     module: 3,
     bindings: &[
         Binding::new(200, Source::GraphOfView("gi.view"), Bind::Uniform),
@@ -444,7 +444,7 @@ pub const REFLECTION_BILATERAL: Kernel = Kernel {
     workgroup: [8, 8, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 62661], [63856, 133665]],
+    parts: &[[0, 64485], [65680, 135489]],
     module: 3,
     bindings: &[
         Binding::new(200, Source::GraphOfView("gi.view"), Bind::Uniform),
@@ -463,7 +463,7 @@ pub const SCREEN_PROBE_ADAPTIVE: Kernel = Kernel {
     workgroup: [8, 8, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 62661], [63856, 133665]],
+    parts: &[[0, 64485], [65680, 135489]],
     module: 3,
     bindings: &[
         Binding::new(200, Source::GraphOfView("gi.view"), Bind::Uniform),
@@ -497,7 +497,7 @@ pub const TIERS: &[Tier] = &[
             Buffer { name: "gi.materials", of_view: false, lifetime: Lifetime::Persistent, base: 8192, each: 0, tile: 0, start: &[], data: &[] },
             Buffer { name: "gi.lights", of_view: false, lifetime: Lifetime::Persistent, base: 9216, each: 0, tile: 0, start: &[], data: &[] },
             Buffer { name: "gi.cells", of_view: false, lifetime: Lifetime::Persistent, base: 2162688, each: 0, tile: 0, start: &[], data: &[] },
-            Buffer { name: "gi.voxel_surface", of_view: false, lifetime: Lifetime::Persistent, base: 10616832, each: 0, tile: 0, start: START_VOXEL_SURFACE, data: &[] },
+            Buffer { name: "gi.voxel_surface", of_view: false, lifetime: Lifetime::Persistent, base: 15925248, each: 0, tile: 0, start: START_VOXEL_SURFACE, data: &[] },
             Buffer { name: "gi.voxel_radiance", of_view: false, lifetime: Lifetime::Persistent, base: 10616832, each: 0, tile: 0, start: &[], data: &[] },
             Buffer { name: "gi.probes", of_view: false, lifetime: Lifetime::Persistent, base: 12828672, each: 0, tile: 0, start: &[], data: &[] },
             Buffer { name: "gi.schedule", of_view: false, lifetime: Lifetime::Persistent, base: 4096, each: 0, tile: 0, start: &[], data: &[] },
@@ -521,7 +521,7 @@ pub const TIERS: &[Tier] = &[
             Buffer { name: "gi.materials", of_view: false, lifetime: Lifetime::Persistent, base: 8192, each: 0, tile: 0, start: &[], data: &[] },
             Buffer { name: "gi.lights", of_view: false, lifetime: Lifetime::Persistent, base: 9216, each: 0, tile: 0, start: &[], data: &[] },
             Buffer { name: "gi.cells", of_view: false, lifetime: Lifetime::Persistent, base: 2162688, each: 0, tile: 0, start: &[], data: &[] },
-            Buffer { name: "gi.voxel_surface", of_view: false, lifetime: Lifetime::Persistent, base: 10616832, each: 0, tile: 0, start: START_VOXEL_SURFACE, data: &[] },
+            Buffer { name: "gi.voxel_surface", of_view: false, lifetime: Lifetime::Persistent, base: 12189696, each: 0, tile: 0, start: START_VOXEL_SURFACE, data: &[] },
             Buffer { name: "gi.voxel_radiance", of_view: false, lifetime: Lifetime::Persistent, base: 10616832, each: 0, tile: 0, start: &[], data: &[] },
             Buffer { name: "gi.probes", of_view: false, lifetime: Lifetime::Persistent, base: 30408704, each: 0, tile: 0, start: &[], data: &[] },
             Buffer { name: "gi.schedule", of_view: false, lifetime: Lifetime::Persistent, base: 8192, each: 0, tile: 0, start: &[], data: &[] },
@@ -559,7 +559,7 @@ pub const TIERS: &[Tier] = &[
             Buffer { name: "gi.materials", of_view: false, lifetime: Lifetime::Persistent, base: 8192, each: 0, tile: 0, start: &[], data: &[] },
             Buffer { name: "gi.lights", of_view: false, lifetime: Lifetime::Persistent, base: 9216, each: 0, tile: 0, start: &[], data: &[] },
             Buffer { name: "gi.cells", of_view: false, lifetime: Lifetime::Persistent, base: 2162688, each: 0, tile: 0, start: &[], data: &[] },
-            Buffer { name: "gi.voxel_surface", of_view: false, lifetime: Lifetime::Persistent, base: 25165824, each: 0, tile: 0, start: START_VOXEL_SURFACE_HIGH, data: &[] },
+            Buffer { name: "gi.voxel_surface", of_view: false, lifetime: Lifetime::Persistent, base: 28311552, each: 0, tile: 0, start: START_VOXEL_SURFACE_HIGH, data: &[] },
             Buffer { name: "gi.voxel_radiance", of_view: false, lifetime: Lifetime::Persistent, base: 25165824, each: 0, tile: 0, start: &[], data: &[] },
             Buffer { name: "gi.probes", of_view: false, lifetime: Lifetime::Persistent, base: 30408704, each: 0, tile: 0, start: &[], data: &[] },
             Buffer { name: "gi.schedule", of_view: false, lifetime: Lifetime::Persistent, base: 16384, each: 0, tile: 0, start: &[], data: &[] },
