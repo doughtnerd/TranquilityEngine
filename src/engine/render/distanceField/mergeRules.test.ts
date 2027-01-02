@@ -16,6 +16,7 @@ const bound = f<(l: number, s: number, b: number) => number>("fieldInstanceBound
 const sheetBox = f<(b: number, voxel: number) => number>("fieldSheetBoxDistance");
 const sheetThickness = f<(voxel: number, s: number) => number>("fieldSheetThickness");
 const meshLocal = f<(v: number, voxel: number, out: number) => number>("fieldMeshLocal");
+const ownBox = f<(over: number[], x: number[], y: number[], z: number[]) => number>("fieldOwnBoxDistance");
 const useMip = f<(k: number, flags: number) => boolean>("fieldUseMeshMip");
 const skipSmall = f<(k: number, extent: number, voxel: number) => boolean>("fieldSkipSmall");
 const keepFine = f<(gap: number, centre: number, half: number, voxel: number) => boolean>("fieldKeepFine");
@@ -55,6 +56,18 @@ describe("the merge kernel's rules (ADR 0784 §2)", () => {
     expect(sheetBox(0.05, voxel)).toBe(0);
     // A mesh field read from outside its box: the clamped texel's distance less the way outside.
     expect(meshLocal(0.75, 0.1, 0.05)).toBeCloseTo(0.2 - 0.05, 6);
+  });
+
+  it("is as far from a turned thing as its own box is, not as its world box is (K138)", () => {
+    // a 10 × 0.2 × 10 slab turned 45° about the vertical: its world box reaches 7.07 m along x and z
+    const r = Math.SQRT1_2, x = [r / 10, 0, r / 10], y = [0, 1 / 0.2, 0], z = [-r / 10, 0, r / 10];
+    const over = (p: number[]): number[] => [x, y, z].map((row) => Math.max(Math.abs(row.reduce((sum, v, i) => sum + v * p[i]!, 0)) - 0.5, 0));
+    // at the corner of the world box: 5√2·√2 − 5 m off the slab's edge, where the local distance by the smallest scale is 0.1 m
+    expect(ownBox(over([7, 0, 7]), x, y, z)).toBeCloseTo(7 * Math.SQRT2 - 5, 5);
+    expect(ownBox(over([0, 0, 7]), x, y, z)).toBe(0);
+    expect(ownBox(over([0, 0.5, 0]), x, y, z)).toBeCloseTo(0.4, 6);
+    // sheared axes: the farthest face alone, never longer than the way there
+    expect(ownBox([3, 4, 0], [1, 0, 0], [0.5, 1, 0], [0, 0, 1])).toBeCloseTo(4 / Math.hypot(0.5, 1), 5);
   });
 
   it("reads the mesh mip in clipmaps 2 and 3, or for a mesh not resident at full size", () => {

@@ -161,6 +161,7 @@ const FIELD_INSTANCE_FLAG_MOVING: u32 = 0x1u;
 const FIELD_INSTANCE_FLAG_TWO_SIDED: u32 = 0x2u;
 const FIELD_INSTANCE_FLAG_CUTOUT: u32 = 0x4u;
 const FIELD_INSTANCE_FLAG_SAMPLED_EMITTER: u32 = 0x8u;
+const FIELD_INSTANCE_FLAG_EMISSIVE: u32 = 0x10u;
 const FIELD_ENTRY_FLAG_RESIDENT: u32 = 0x1u;
 const FIELD_ENTRY_FLAG_MIP_ONLY: u32 = 0x2u;
 const FIELD_CLIPMAP_VALID: u32 = 0x1u;
@@ -190,6 +191,15 @@ fn fieldSdPlaneSheet(p: vec3f, thickness: f32) -> f32 {
 }
 fn fieldSdQuadSheet(p: vec3f, thickness: f32) -> f32 {
   return length(vec3f(max(abs(p.x) - 0.5, 0.0), max(abs(p.y) - 0.5, 0.0), p.z)) - thickness;
+}
+fn fieldShapeHalf(kind: u32) -> vec3f {
+  switch kind {
+    case FIELD_SOURCE_CAPSULE: { return vec3f(0.5, 1.0, 0.5); }
+    case FIELD_SOURCE_CYLINDER: { return vec3f(0.5, 1.0, 0.5); }
+    case FIELD_SOURCE_PLANE: { return vec3f(5.0, 0.0, 5.0); }
+    case FIELD_SOURCE_QUAD: { return vec3f(0.5, 0.5, 0.0); }
+    default: { return vec3f(0.5); }
+  }
 }
 fn fieldSdShape(kind: u32, p: vec3f, thickness: f32) -> f32 {
   switch kind {
@@ -233,6 +243,15 @@ fn fieldInstanceBound(local: f32, scaleMin: f32, boxDistance: f32) -> f32 {
     return local * scaleMin;
   }
   return max(local * scaleMin, boxDistance);
+}
+fn fieldOwnBoxDistance(over: vec3f, x: vec3f, y: vec3f, z: vec3f) -> f32 {
+  var lengths: vec3f = vec3f(length(x), length(y), length(z));
+  var past: vec3f = over / max(lengths, vec3f(1.0e-9));
+  var shear: f32 = max(abs(dot(x, y)) / max(lengths.x * lengths.y, 1.0e-18), max(abs(dot(y, z)) / max(lengths.y * lengths.z, 1.0e-18), abs(dot(z, x)) / max(lengths.z * lengths.x, 1.0e-18)));
+  if (shear > 0.001) {
+    return max(past.x, max(past.y, past.z));
+  }
+  return length(past);
 }
 fn fieldMeshLocal(value: f32, meshVoxel: f32, outside: f32) -> f32 {
   return fieldDecode(value, meshVoxel) - outside;
@@ -334,20 +353,27 @@ fn fieldInstanceDistance(row: u32, p: vec3f, voxel: f32, cap: f32, clipmap: u32)
   let local = vec3f(dot(inst.worldToLocal[0], p1), dot(inst.worldToLocal[1], p1), dot(inst.worldToLocal[2], p1));
   let index = inst.source & FIELD_SOURCE_INDEX_MASK;
   var d = FIELD_INSTANCE_FAR;
+  var over = vec3f(0.0);
   if (kind == FIELD_SOURCE_MESH) {
     if (index < arrayLength(&entries)) {
       let entry = entries[index];
       d = fieldMeshLocalAt(entry, local, fieldUseMeshMip(clipmap, entry.flags));
+      over = max(max(entry.localMin - local, local - entry.localMin - vec3f(entry.dims) * entry.voxel), vec3f(0.0));
     }
   } else if (kind == FIELD_SOURCE_HEIGHTMAP) {
     d = fieldHeightmapAt(heightmaps[index], local);
   } else if (kind != FIELD_SOURCE_NONE) {
     d = fieldSdShape(kind, local, fieldSheetThickness(voxel, inst.scaleMin));
+    over = max(abs(local) - fieldShapeHalf(kind), vec3f(0.0));
   }
   if (d >= FIELD_INSTANCE_FAR * 0.5) {
     return FIELD_INSTANCE_FAR;
   }
-  return fieldInstanceBound(d, inst.scaleMin, boxDistance);
+  var own = fieldOwnBoxDistance(over, inst.worldToLocal[0].xyz, inst.worldToLocal[1].xyz, inst.worldToLocal[2].xyz);
+  if (kind == FIELD_SOURCE_PLANE || kind == FIELD_SOURCE_QUAD) {
+    own = fieldSheetBoxDistance(own, voxel);
+  }
+  return fieldInstanceBound(d, inst.scaleMin, max(boxDistance, own));
 }
 fn fieldUnpackBrickCoord(coord: u32) -> vec4u {
   return vec4u(
@@ -683,9 +709,11 @@ const GI_SCREEN_PROBE_PIXELS: u32 = 0x10u;
 const GI_NONE: u32 = 0xffffffffu;
 const GI_MATERIAL_FLAG_EMISSIVE: u32 = 0x1u;
 const GI_MATERIAL_FLAG_CHANGED: u32 = 0x2u;
-const GI_SURFACE_INSTANCE_MASK: u32 = 0xffffffu;
-const GI_SURFACE_DEPTH_SHIFT: u32 = 0x18u;
-const GI_SURFACE_DEPTH_MASK: u32 = 0xffu;
+const GI_SURFACE_INSTANCE_MASK: u32 = 0xfffffu;
+const GI_SURFACE_DEPTH_SHIFT: u32 = 0x14u;
+const GI_SURFACE_DEPTH_MASK: u32 = 0x3fu;
+const GI_SURFACE_SHARE_SHIFT: u32 = 0x1au;
+const GI_SURFACE_SHARE_MASK: u32 = 0x3fu;
 const GI_SURFACE_EMPTY: u32 = 0xffffffffu;
 const GI_CLIPMAP_VALID: u32 = 0x1u;
 const GI_CLIPMAP_SCROLLED: u32 = 0x2u;
@@ -1043,6 +1071,17 @@ fn giSeenByReader(p: vec3f, reach: f32) -> bool {
   }
   return false;
 }
+fn giSurfaceWord(row: u32, depth: f32, share: f32) -> u32 {
+  return (row & GI_SURFACE_INSTANCE_MASK) |
+    (u32(round(clamp(depth, 0.0, 1.0) * f32(GI_SURFACE_DEPTH_MASK))) << GI_SURFACE_DEPTH_SHIFT) |
+    (u32(round(clamp(share, 0.0, 1.0) * f32(GI_SURFACE_SHARE_MASK))) << GI_SURFACE_SHARE_SHIFT);
+}
+fn giSurfaceDepth(surface: u32) -> f32 {
+  return f32((surface >> GI_SURFACE_DEPTH_SHIFT) & GI_SURFACE_DEPTH_MASK) / f32(GI_SURFACE_DEPTH_MASK);
+}
+fn giSurfaceShare(surface: u32) -> f32 {
+  return f32((surface >> GI_SURFACE_SHARE_SHIFT) & GI_SURFACE_SHARE_MASK) / f32(GI_SURFACE_SHARE_MASK);
+}
 fn giVoxelStamp(k: u32, t: vec3u) -> u32 {
   let n = params.voxelClipmaps[k].size;
   return 4u * params.probesPerClipmap + k * n * n * n + t.x + n * (t.y + n * t.z);
@@ -1098,7 +1137,7 @@ fn giHitLighting(p: vec3f, dir: vec3f, mark: bool) -> vec3f {
       let row = surface & GI_SURFACE_INSTANCE_MASK;
       var emitted = vec3f(0.0);
       if (row < arrayLength(&materials)) {
-        emitted = materials[row].emissive * params.preExposure;
+        emitted = materials[row].emissive * (params.preExposure * giSurfaceShare(surface));
       }
       sum += (giUnpackRadiance(radianceWords[word]) + emitted) * ww;
       weight += ww;
@@ -1283,6 +1322,92 @@ fn lightGrid(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) 
   }
   cells[first] = count;
 }
+fn giNearestInstance(first: u32, count: u32, k: u32, p: vec3f, fieldVoxel: f32, cap: f32) -> vec2u {
+  var nearest = cap;
+  var row = GI_NONE;
+  for (var i = 0u; i < count; i++) {
+    let r = pairs[first + i];
+    let d = fieldInstanceDistance(r, p, fieldVoxel, cap, k);
+    if (d < nearest) {
+      nearest = d;
+      row = r;
+    }
+  }
+  return vec2u(row, bitcast<u32>(nearest));
+}
+const GI_SHARE_RAYS: u32 = 8u;
+const GI_SHARE_STEPS: u32 = 24u;
+fn giFaceSurface(first: u32, count: u32, k: u32, entry: vec3f, f: u32, fieldVoxel: f32, voxel: f32) -> u32 {
+  let normal = giFaceNormal(f);
+  let cap = voxel * 2.0;
+  var found = GI_SURFACE_EMPTY;
+  var t = 0.0;
+  for (var step = 0u; step < 8u && t <= voxel; step++) {
+    let at = giNearestInstance(first, count, k, entry - normal * t, fieldVoxel, cap);
+    let nearest = bitcast<f32>(at.y);
+    if (at.x != GI_NONE && nearest < fieldVoxel * 0.5) {
+      found = giSurfaceWord(at.x, t / voxel, 1.0);
+      break;
+    }
+    t += max(nearest, voxel * 0.125);
+  }
+  let middle = entry - normal * (voxel * 0.5);
+  let reach = vec3f(voxel * 0.5 + fieldVoxel * 0.5);
+  var glows = false;
+  for (var i = 0u; i < count; i++) {
+    let r = pairs[first + i];
+    if ((instances[r].flags & FIELD_INSTANCE_FLAG_EMISSIVE) != 0u) {
+      glows = glows || (all(instances[r].boxMin <= middle + reach) && all(instances[r].boxMax >= middle - reach));
+    }
+  }
+  if (!glows) {
+    return found;
+  }
+  let across = abs(normal.yzx);
+  let up = abs(normal.zxy);
+  var seen = 0.0;
+  var lit = 0.0;
+  var depths = 0.0;
+  var emitter = GI_NONE;
+  var votes = 0u;
+  for (var ray = 0u; ray < GI_SHARE_RAYS * GI_SHARE_RAYS; ray++) {
+    let cell = (vec2f(f32(ray % GI_SHARE_RAYS), f32(ray / GI_SHARE_RAYS)) + vec2f(0.5)) / f32(GI_SHARE_RAYS) - vec2f(0.5);
+    let start = entry + (across * cell.x + up * cell.y) * voxel;
+    var s = 0.0;
+    var at = vec2u(GI_NONE, 0u);
+    for (var step = 0u; step < GI_SHARE_STEPS; step++) {
+      at = giNearestInstance(first, count, k, start - normal * s, fieldVoxel, cap);
+      if (bitcast<f32>(at.y) < fieldVoxel * 0.1 || s >= voxel) {
+        break;
+      }
+      s = min(s + max(bitcast<f32>(at.y), voxel / 32.0), voxel);
+    }
+    if (at.x == GI_NONE || bitcast<f32>(at.y) >= fieldVoxel * 0.5) {
+      continue;
+    }
+    seen += 1.0;
+    if ((instances[at.x].flags & FIELD_INSTANCE_FLAG_EMISSIVE) == 0u) {
+      continue;
+    }
+    lit += 1.0;
+    depths += s;
+    if (votes == 0u) {
+      emitter = at.x;
+    }
+    if (emitter == at.x) {
+      votes += 1u;
+    } else {
+      votes -= 1u;
+    }
+  }
+  if (lit == 0.0) {
+    if (found != GI_SURFACE_EMPTY && (instances[found & GI_SURFACE_INSTANCE_MASK].flags & FIELD_INSTANCE_FLAG_EMISSIVE) != 0u) {
+      return giSurfaceWord(found, giSurfaceDepth(found), 0.0);
+    }
+    return found;
+  }
+  return giSurfaceWord(emitter, depths / (lit * voxel), lit / seen);
+}
 @compute @workgroup_size(64)
 fn voxelSurface(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) lid: u32) {
   let wid = vec3u(wg.y * 65535u + wg.x, 0u, 0u);
@@ -1305,7 +1430,6 @@ fn voxelSurface(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_inde
     fieldWorldBrick(i32(coord.y), originBrick.y, bricksPerAxis),
     fieldWorldBrick(i32(coord.z), originBrick.z, bricksPerAxis));
   let fieldVoxel = c.voxel / (8.0 / f32(m));
-  let cap = c.voxel * 2.0;
   let tasks = m * m * m * GI_VOXEL_FACES;
   for (var task = lid; task < tasks; task += 64u) {
     let f = task % GI_VOXEL_FACES;
@@ -1314,28 +1438,7 @@ fn voxelSurface(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_inde
     let w = worldBrick * i32(m) + local;
     let normal = giFaceNormal(f);
     let entry = (vec3f(w) + vec3f(0.5) + normal * 0.5) * c.voxel;
-    var t = 0.0;
-    var found = GI_SURFACE_EMPTY;
-    for (var step = 0u; step < 8u && t <= c.voxel; step++) {
-      let p = entry - normal * t;
-      var nearest = cap;
-      var row = GI_NONE;
-      for (var i = 0u; i < brick.pairs; i++) {
-        let r = pairs[brick.firstPair + i];
-        let d = fieldInstanceDistance(r, p, fieldVoxel, cap, k);
-        if (d < nearest) {
-          nearest = d;
-          row = r;
-        }
-      }
-      if (row != GI_NONE && nearest < fieldVoxel * 0.5) {
-        let depth = u32(clamp(t / c.voxel, 0.0, 1.0) * 255.0);
-        found = (row & GI_SURFACE_INSTANCE_MASK) | (depth << GI_SURFACE_DEPTH_SHIFT);
-        break;
-      }
-      t += max(nearest, c.voxel * 0.125);
-    }
-    surfaceWords[giFaceWord(k, w, f)] = found;
+    surfaceWords[giFaceWord(k, w, f)] = giFaceSurface(brick.firstPair, brick.pairs, k, entry, f, fieldVoxel, c.voxel);
   }
 }
 const GI_VOXEL_LIGHTS_MAX: u32 = 4u;
@@ -1367,6 +1470,38 @@ fn giLightAt(l: GiLight, p: vec3f, n: vec3f, voxel: f32) -> vec3f {
   }
   let near = select(1.0, d * d / (d * d + l.source), l.source > 0.0);
   return l.color * giCookieAt(l.cookie, p, voxel) * (giLightFalloff(d, l.range) * near * cone * ndl);
+}
+fn giInstanceAlbedo(surface: u32) -> vec3f {
+  let row = surface & GI_SURFACE_INSTANCE_MASK;
+  if (row < arrayLength(&materials)) {
+    return materials[row].albedo;
+  }
+  return vec3f(1.0);
+}
+fn giFaceAlbedo(k: u32, w: vec3i, f: u32, surface: u32) -> vec3f {
+  let own = giInstanceAlbedo(surface);
+  let share = giSurfaceShare(surface);
+  if (share >= 1.0) {
+    return own;
+  }
+  let axis = vec3i(abs(giFaceNormal(f)));
+  var sum = vec3f(0.0);
+  var beside = 0.0;
+  for (var i = 0u; i < 4u; i++) {
+    let way = select(axis.yzx, axis.zxy, i >= 2u) * select(-1, 1, (i & 1u) == 0u);
+    if (!giHoldsVoxel(k, w + way)) {
+      continue;
+    }
+    let other = surfaceWords[giFaceWord(k, w + way, f)];
+    if (other != GI_SURFACE_EMPTY && giSurfaceShare(other) >= 1.0 && (other & GI_SURFACE_INSTANCE_MASK) != (surface & GI_SURFACE_INSTANCE_MASK)) {
+      sum += giInstanceAlbedo(other);
+      beside += 1.0;
+    }
+  }
+  if (beside == 0.0) {
+    return own;
+  }
+  return mix(sum / beside, own, share);
 }
 @compute @workgroup_size(64)
 fn voxelLight(@builtin(global_invocation_id) gid: vec3u) {
@@ -1406,7 +1541,7 @@ fn voxelLight(@builtin(global_invocation_id) gid: vec3u) {
   }
   let w = clip.originVoxel + vec3i(giWrap(t.x - clip.originVoxel.x, n), giWrap(t.y - clip.originVoxel.y, n), giWrap(t.z - clip.originVoxel.z, n));
   let normal = giFaceNormal(f);
-  let depth = f32(surface >> GI_SURFACE_DEPTH_SHIFT) / 255.0;
+  let depth = giSurfaceDepth(surface);
   let p = (vec3f(w) + vec3f(0.5) + normal * (0.5 - depth)) * clip.voxel;
   let origin = p + normal * (clip.voxel * 0.5);
   var direct = vec3f(0.0);
@@ -1452,11 +1587,7 @@ fn voxelLight(@builtin(global_invocation_id) gid: vec3u) {
     }
   }
   let bounced = giProbeIrradiance(p, normal, origin, normal, used);
-  let row = surface & GI_SURFACE_INSTANCE_MASK;
-  var albedo = vec3f(1.0);
-  if (row < arrayLength(&materials)) {
-    albedo = materials[row].albedo;
-  }
+  let albedo = giFaceAlbedo(k, w, f, surface);
   radianceWords[word] = giPackRadiance(giFaceRadiance(albedo, direct, bounced));
   atomicAdd(&giCounters.facesLit, 1u);
 }

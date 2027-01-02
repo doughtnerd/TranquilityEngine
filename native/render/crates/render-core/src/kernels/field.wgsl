@@ -161,6 +161,7 @@ const FIELD_INSTANCE_FLAG_MOVING: u32 = 0x1u;
 const FIELD_INSTANCE_FLAG_TWO_SIDED: u32 = 0x2u;
 const FIELD_INSTANCE_FLAG_CUTOUT: u32 = 0x4u;
 const FIELD_INSTANCE_FLAG_SAMPLED_EMITTER: u32 = 0x8u;
+const FIELD_INSTANCE_FLAG_EMISSIVE: u32 = 0x10u;
 const FIELD_ENTRY_FLAG_RESIDENT: u32 = 0x1u;
 const FIELD_ENTRY_FLAG_MIP_ONLY: u32 = 0x2u;
 const FIELD_CLIPMAP_VALID: u32 = 0x1u;
@@ -190,6 +191,15 @@ fn fieldSdPlaneSheet(p: vec3f, thickness: f32) -> f32 {
 }
 fn fieldSdQuadSheet(p: vec3f, thickness: f32) -> f32 {
   return length(vec3f(max(abs(p.x) - 0.5, 0.0), max(abs(p.y) - 0.5, 0.0), p.z)) - thickness;
+}
+fn fieldShapeHalf(kind: u32) -> vec3f {
+  switch kind {
+    case FIELD_SOURCE_CAPSULE: { return vec3f(0.5, 1.0, 0.5); }
+    case FIELD_SOURCE_CYLINDER: { return vec3f(0.5, 1.0, 0.5); }
+    case FIELD_SOURCE_PLANE: { return vec3f(5.0, 0.0, 5.0); }
+    case FIELD_SOURCE_QUAD: { return vec3f(0.5, 0.5, 0.0); }
+    default: { return vec3f(0.5); }
+  }
 }
 fn fieldSdShape(kind: u32, p: vec3f, thickness: f32) -> f32 {
   switch kind {
@@ -233,6 +243,15 @@ fn fieldInstanceBound(local: f32, scaleMin: f32, boxDistance: f32) -> f32 {
     return local * scaleMin;
   }
   return max(local * scaleMin, boxDistance);
+}
+fn fieldOwnBoxDistance(over: vec3f, x: vec3f, y: vec3f, z: vec3f) -> f32 {
+  var lengths: vec3f = vec3f(length(x), length(y), length(z));
+  var past: vec3f = over / max(lengths, vec3f(1.0e-9));
+  var shear: f32 = max(abs(dot(x, y)) / max(lengths.x * lengths.y, 1.0e-18), max(abs(dot(y, z)) / max(lengths.y * lengths.z, 1.0e-18), abs(dot(z, x)) / max(lengths.z * lengths.x, 1.0e-18)));
+  if (shear > 0.001) {
+    return max(past.x, max(past.y, past.z));
+  }
+  return length(past);
 }
 fn fieldMeshLocal(value: f32, meshVoxel: f32, outside: f32) -> f32 {
   return fieldDecode(value, meshVoxel) - outside;
@@ -506,20 +525,27 @@ fn fieldInstanceDistance(row: u32, p: vec3f, voxel: f32, cap: f32, clipmap: u32)
   let local = vec3f(dot(inst.worldToLocal[0], p1), dot(inst.worldToLocal[1], p1), dot(inst.worldToLocal[2], p1));
   let index = inst.source & FIELD_SOURCE_INDEX_MASK;
   var d = FIELD_INSTANCE_FAR;
+  var over = vec3f(0.0);
   if (kind == FIELD_SOURCE_MESH) {
     if (index < arrayLength(&entries)) {
       let entry = entries[index];
       d = fieldMeshLocalAt(entry, local, fieldUseMeshMip(clipmap, entry.flags));
+      over = max(max(entry.localMin - local, local - entry.localMin - vec3f(entry.dims) * entry.voxel), vec3f(0.0));
     }
   } else if (kind == FIELD_SOURCE_HEIGHTMAP) {
     d = fieldHeightmapAt(heightmaps[index], local);
   } else if (kind != FIELD_SOURCE_NONE) {
     d = fieldSdShape(kind, local, fieldSheetThickness(voxel, inst.scaleMin));
+    over = max(abs(local) - fieldShapeHalf(kind), vec3f(0.0));
   }
   if (d >= FIELD_INSTANCE_FAR * 0.5) {
     return FIELD_INSTANCE_FAR;
   }
-  return fieldInstanceBound(d, inst.scaleMin, boxDistance);
+  var own = fieldOwnBoxDistance(over, inst.worldToLocal[0].xyz, inst.worldToLocal[1].xyz, inst.worldToLocal[2].xyz);
+  if (kind == FIELD_SOURCE_PLANE || kind == FIELD_SOURCE_QUAD) {
+    own = fieldSheetBoxDistance(own, voxel);
+  }
+  return fieldInstanceBound(d, inst.scaleMin, max(boxDistance, own));
 }
 fn fieldUnpackBrickCoord(coord: u32) -> vec4u {
   return vec4u(

@@ -3037,3 +3037,7 @@ their own entries above.
 - **K135 is fixed on the laptop too (2027-01-02, `d569da7dd`).** The ball room, bounced light off for 6 s and on again, twice: 3 s after, the ball is at
   112 of 130 levels and the back wall at 184 of 188; 12 s after, both are within 2 levels. No page errors.
   The owner, watching it live: "Yes, it looked correct to me".
+- **A glowing panel lights the World by its size, and a turned slab no longer blocks light beside itself (K136, K138; 2027-01-02).** Both are in the shared
+  kernels; the findings table has the numbers. Lessons: a test that turns a thing found a fault the upright scenes never could, since a distance
+  bounded by the world box is exact for what stands upright; and a hit's tolerance (half a field voxel) widens whatever it is used to measure, so what
+  counts areas has to go closer. Found on the way and open: moving things are not in the lighting voxels (K137).

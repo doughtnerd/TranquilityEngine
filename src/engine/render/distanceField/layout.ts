@@ -94,6 +94,8 @@ export const INSTANCE_FLAGS = {
   CUTOUT: 4,
   /** Reserved for 0784's open question: an emissive instance lit as a sampled light (its emissive left out of gathers). */
   SAMPLED_EMITTER: 8,
+  /** It emits, or did: the faces of GI's lighting voxels hold the share of them it covers (`gi/layout.ts`' `VOXEL_SURFACE`). */
+  EMISSIVE: 16,
 } as const;
 
 /** Frames an instance's matrix must stay unchanged before it is still again (0741 and 0782's rule for casters). */

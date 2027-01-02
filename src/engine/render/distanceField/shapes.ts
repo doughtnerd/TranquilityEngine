@@ -16,7 +16,8 @@
  * side (the merge passes half a voxel of the level it writes, as two-sided mesh fields are built, `msdf-core`).
  *
  * A local distance becomes a world one by the instance's smallest scale (`INSTANCE.SCALE_MIN`): a bound, exact for
- * uniform scale, never too long (sphere tracing stays safe).
+ * uniform scale, never too long (sphere tracing stays safe). Off the instance's own box its distance to that box is the
+ * closer bound (`mergeRules.ts`' `fieldOwnBoxDistance`): a box's exact distance at any scale and turn.
  *
  * The heightmap distance is the height above the surface times the slope's cosine, `(y − h) / √(1 + |∇h|²)`: exact on
  * a plane and a bound on curved ground, never too long where the curvature is gentle against the band.
@@ -114,6 +115,17 @@ fn fieldSdPlaneSheet(p: vec3f, thickness: f32) -> f32 {
 
 fn fieldSdQuadSheet(p: vec3f, thickness: f32) -> f32 {
   return length(vec3f(max(abs(p.x) - 0.5, 0.0), max(abs(p.y) - 0.5, 0.0), p.z)) - thickness;
+}
+
+// Half the size of the analytic shape \`kind\`'s own box, which stands round its origin.
+fn fieldShapeHalf(kind: u32) -> vec3f {
+  switch kind {
+    case FIELD_SOURCE_CAPSULE: { return vec3f(0.5, 1.0, 0.5); }
+    case FIELD_SOURCE_CYLINDER: { return vec3f(0.5, 1.0, 0.5); }
+    case FIELD_SOURCE_PLANE: { return vec3f(5.0, 0.0, 5.0); }
+    case FIELD_SOURCE_QUAD: { return vec3f(0.5, 0.5, 0.0); }
+    default: { return vec3f(0.5); }
+  }
 }
 
 // The local distance of the analytic shape \`kind\` at \`p\`; a huge distance for a kind that isn't one.

@@ -72,6 +72,28 @@ fn a_mover_writes_its_row_and_merges_its_bricks() {
     assert!(after.iter().all(|seen| seen.merged() < 300), "until it has stood long enough to be still");
 }
 
+/// A thing that emits says so in its row, for global illumination's faces (K136), and its bricks merge again when it
+/// begins to. One that flickers stays an emitter, so what it touches merges once.
+#[test]
+fn a_thing_that_begins_to_glow_merges_its_bricks_once() {
+    use render_core::kernels::field::layout::instance_flags;
+    let (mut world, [_, row]) = town();
+    let mut shine = |light: f32| {
+        world.begin();
+        world.set(FieldInstance::DESC.id, FieldInstance::emission.index(), row, [light, 0.0, 0.0], ALL);
+        let mut seen = vec![world.end()];
+        seen.extend(world.settle());
+        let flags = World::instance(&seen, row).map(|words| words[instance::FLAGS as usize] & instance_flags::EMISSIVE);
+        (flags, merged(&seen))
+    };
+    let (flags, bricks) = shine(4.0);
+    assert_eq!(flags, Some(instance_flags::EMISSIVE));
+    assert!((1..300).contains(&bricks), "{bricks}");
+    for light in [0.0, 9.0, 0.0] {
+        assert_eq!(shine(light), (None, 0), "it was one already");
+    }
+}
+
 #[test]
 fn a_device_without_the_storage_format_has_no_field_and_says_so_once() {
     let mut world = World::on(Caps { texture_formats_tier1: false, ..DESKTOP });

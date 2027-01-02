@@ -138,6 +138,7 @@ struct Tables<'a> {
     terrain: &'a [u32],
     heights: &'a [[f32; 2]],
     albedo: &'a [[f32; 4]],
+    emission: &'a [[f32; 3]],
     d_flags: &'a [u16],
     d_world: &'a [[f32; 16]],
     d_mesh: &'a [u32],
@@ -214,6 +215,7 @@ impl Feed {
                 terrain: field.column(FieldInstance::terrain),
                 heights: field.column(FieldInstance::heights),
                 albedo: field.column(FieldInstance::albedo),
+                emission: field.column(FieldInstance::emission),
                 d_flags: drawables.column(Drawable::flags),
                 d_world: drawables.column(Drawable::world),
                 d_mesh: drawables.column(Drawable::mesh),
@@ -364,7 +366,7 @@ impl Feed {
         }
         self.count(before.state, false);
         self.count(self.held[row].state, true);
-        let Some((matrix, shape)) = found else {
+        let Some((matrix, mut shape)) = found else {
             instances.remove(row);
             return before.state == State::In;
         };
@@ -373,6 +375,8 @@ impl Feed {
             instances.add(row, matrix, &shape);
             return true;
         }
+        // One that emitted stays an emitter: a light that flickers merges its bricks once, not at every change.
+        shape.flags |= self.shapes[row].flags & instance_flags::EMISSIVE;
         let other = self.shapes[row] != shape;
         if other {
             self.shapes[row] = shape;
@@ -416,7 +420,9 @@ impl Feed {
             source: kind << instance_source::KIND_SHIFT | index,
             bounds,
             coverage: if cutout { t.albedo[row][3] } else { 1.0 },
-            flags: flags | if cutout { instance_flags::CUTOUT } else { 0 },
+            flags: flags
+                | if cutout { instance_flags::CUTOUT } else { 0 }
+                | if t.emission[row].iter().any(|&light| light > 0.0) { instance_flags::EMISSIVE } else { 0 },
             material: row as u32,
         };
         let finite = |m: &[f32; 16]| m.iter().all(|v| v.is_finite());

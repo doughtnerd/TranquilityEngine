@@ -10,7 +10,7 @@ mod kernel_eval;
 
 use std::rc::Rc;
 
-use kernel_eval::{cases, word, Evaluator, Read};
+use kernel_eval::{cases, without_switches, word, Evaluator, Read};
 
 const TEXT: &str = include_str!("../../render-core/src/kernels/field.wgsl");
 const VECTORS: &str = include_str!("../../../testdata/distance_field/distances.vectors.txt");
@@ -19,33 +19,6 @@ const PAGE_0: u32 = 10;
 const PAGE: f32 = 256.0;
 /// The texels of its corner the vectors have, a side each.
 const CORNER: [usize; 3] = [48, 12, 12];
-
-/// The text with each `switch` whose cases return written as the `if`s it is: the evaluator follows no `switch`.
-fn without_switches(text: &str) -> String {
-    let mut out = String::new();
-    let mut of: Option<&str> = None;
-    for line in text.lines() {
-        let own = line.trim();
-        if let Some(value) = own.strip_prefix("switch ") {
-            of = Some(value.trim_end_matches(" {"));
-            continue;
-        }
-        match of {
-            Some(value) if own.starts_with("case ") => {
-                let (label, body) = own["case ".len()..].split_once(':').expect("a case and its body");
-                assert!(body.trim_start().starts_with("{ return"), "a case that does not return: {own}");
-                out.push_str(&format!("if ({value} == {label}) {body}\n"));
-            }
-            Some(_) if own.starts_with("default:") => out.push_str(&own["default:".len()..]),
-            Some(_) if own == "}" => of = None,
-            _ => {
-                out.push_str(line);
-                out.push('\n');
-            }
-        }
-    }
-    out
-}
 
 /// A linear read of the first page, whose corner is `bytes`.
 fn sample(bytes: &[u32], read: &Read) -> f32 {

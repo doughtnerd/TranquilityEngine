@@ -24,7 +24,7 @@ pub const MERGE_0: Kernel = Kernel {
     workgroup: [64, 1, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 20341]],
+    parts: &[[0, 21668]],
     module: 1,
     bindings: &[
         Binding::new(0, Source::Graph("field.merge_params"), Bind::Uniform).each(48, 256),
@@ -58,7 +58,7 @@ pub const MERGE_1: Kernel = Kernel {
     workgroup: [64, 1, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 20341]],
+    parts: &[[0, 21668]],
     module: 1,
     bindings: &[
         Binding::new(0, Source::Graph("field.merge_params"), Bind::Uniform).each(48, 256),
@@ -92,7 +92,7 @@ pub const MERGE_2: Kernel = Kernel {
     workgroup: [64, 1, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 20341]],
+    parts: &[[0, 21668]],
     module: 1,
     bindings: &[
         Binding::new(0, Source::Graph("field.merge_params"), Bind::Uniform).each(48, 256),
@@ -126,7 +126,7 @@ pub const MERGE_3: Kernel = Kernel {
     workgroup: [64, 1, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 20341]],
+    parts: &[[0, 21668]],
     module: 1,
     bindings: &[
         Binding::new(0, Source::Graph("field.merge_params"), Bind::Uniform).each(48, 256),
@@ -338,6 +338,7 @@ pub mod layout {
         pub const TWO_SIDED: u32 = 2;
         pub const CUTOUT: u32 = 4;
         pub const SAMPLED_EMITTER: u32 = 8;
+        pub const EMISSIVE: u32 = 16;
     }
     pub mod instance_source {
         pub const KIND_SHIFT: u32 = 28;

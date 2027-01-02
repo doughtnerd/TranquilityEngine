@@ -51,11 +51,17 @@ export const GI_MATERIAL_FLAGS = {
 // ---------------------------------------------------------------------------------------------------------------------
 // Voxel lighting (§4): `voxelSurface` (r32uint) and `voxelRadiance` (rgba16float), faces' slabs side by side along x
 
-/** A `voxelSurface` texel: the instance a face sees (24 bits) and how deep inside its voxel (8 bits, 0 near, 255 far). */
+/**
+ * A `voxelSurface` texel: the instance a face sees (20 bits, as many as a handle has), how deep inside its voxel (6 bits,
+ * 0 near, 63 far), and the share of what the face sees that glows (6 bits, 63 all of it): of an instance that emits
+ * (`INSTANCE_FLAGS.EMISSIVE`) a face holds as much of the light as the instance covers of it. Always all for another.
+ */
 export const VOXEL_SURFACE = {
-  INSTANCE_MASK: 0x00ffffff,
-  DEPTH_SHIFT: 24,
-  DEPTH_MASK: 0xff,
+  INSTANCE_MASK: 0x000fffff,
+  DEPTH_SHIFT: 20,
+  DEPTH_MASK: 0x3f,
+  SHARE_SHIFT: 26,
+  SHARE_MASK: 0x3f,
   /** A face that sees nothing (empty). */
   EMPTY: 0xffffffff,
 } as const;

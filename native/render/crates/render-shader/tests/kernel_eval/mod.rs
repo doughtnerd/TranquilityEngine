@@ -1111,3 +1111,33 @@ pub fn kernel_parts<'a>(kernels: &str, text: &'a str, name: &str) -> Vec<&'a str
 pub fn kernel_text(kernels: &str, text: &str, name: &str) -> String {
     kernel_parts(kernels, text, name).concat()
 }
+
+/// The text with each `switch` whose cases return written as the `if`s it is: the evaluator follows no `switch`. One whose
+/// cases do something else stands as it is, for what never runs it.
+pub fn without_switches(text: &str) -> String {
+    let mut out = String::new();
+    let mut of: Option<&str> = None;
+    let mut lines = text.lines().peekable();
+    while let Some(line) = lines.next() {
+        let own = line.trim();
+        let returns = lines.peek().is_some_and(|next| next.contains(": { return"));
+        if let Some(value) = own.strip_prefix("switch ").filter(|_| returns) {
+            of = Some(value.trim_end_matches(" {"));
+            continue;
+        }
+        match of {
+            Some(value) if own.starts_with("case ") => {
+                let (label, body) = own["case ".len()..].split_once(':').expect("a case and its body");
+                assert!(body.trim_start().starts_with("{ return"), "a case that does not return: {own}");
+                out.push_str(&format!("if ({value} == {label}) {body}\n"));
+            }
+            Some(_) if own.starts_with("default:") => out.push_str(&own["default:".len()..]),
+            Some(_) if own == "}" => of = None,
+            _ => {
+                out.push_str(line);
+                out.push('\n');
+            }
+        }
+    }
+    out
+}

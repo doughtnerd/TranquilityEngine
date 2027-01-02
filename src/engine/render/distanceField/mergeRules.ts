@@ -70,6 +70,21 @@ FN(KF, fieldInstanceBound, KF local, KF scaleMin, KF boxDistance) {
   return max(local * scaleMin, boxDistance);
 }
 
+// The world distance to an instance's own box, which stands turned with it: over is how far the point lies past the box's
+// faces along its local axes (0 inside), and x, y and z are the rows of the instance's world-to-local matrix, so an axis
+// is 1 / length(row) metres a unit. Its world box is larger where it is turned, and a local distance is only a bound by
+// the smallest scale, so a flat box turned on its floor was as good as solid out to its world box (K138). Where the axes
+// are sheared (a turned thing in a stretched parent) the farthest face alone is the bound.
+FN(KF, fieldOwnBoxDistance, KV3 over, KV3 x, KV3 y, KV3 z) {
+  VAR(KV3, lengths) = KV3(length(x), length(y), length(z));
+  VAR(KV3, past) = over / max(lengths, KV3(1.0e-9));
+  VAR(KF, shear) = max(abs(dot(x, y)) / max(lengths.x * lengths.y, 1.0e-18), max(abs(dot(y, z)) / max(lengths.y * lengths.z, 1.0e-18), abs(dot(z, x)) / max(lengths.z * lengths.x, 1.0e-18)));
+  if (shear > 0.001) {
+    return max(past.x, max(past.y, past.z));
+  }
+  return length(past);
+}
+
 // A mesh field's local distance from its filtered sample (value) at the clamped point, its voxel (mesh units), and how
 // far the point lies outside the field's box (mesh units).
 FN(KF, fieldMeshLocal, KF value, KF meshVoxel, KF outside) {

@@ -8,7 +8,8 @@
  *   its workgroup's 4 × 4 × 4 block of cells found reaching the block first.
  * - `voxelSurface` (T22): one workgroup a brick the field merged this frame finds, for each lighting voxel inside it
  *   and each of its six faces, the instance a ray entering through that face meets first and how deep (Lumen p. 80–83:
- *   24 bits of instance, 8 of depth), from the brick's own instance list (`instanceDistance.ts`). Bricks rebuilt from
+ *   24 bits of instance, 8 of depth; here 20 and 6, and 6 for the share of the face that glows, K136), from the
+ *   brick's own instance list (`instanceDistance.ts`). Bricks rebuilt from
  *   their stash (`FROM_STASH`, `RESTORE`) keep their surfaces: their list holds the movers only.
  * - `voxelLight` (T26): one invocation a face in this frame's phase lights the surface it sees: the sun with a field
  *   shadow ray, `voxelLights` local lights drawn from its grid cell by a weighted reservoir with a shadow ray each, and
@@ -287,6 +288,21 @@ fn giSeenByReader(p: vec3f, reach: f32) -> bool {
   return false;
 }
 
+// A face's surface word: the instance it sees, how deep (0 near, 1 far), and the share of it that glows.
+fn giSurfaceWord(row: u32, depth: f32, share: f32) -> u32 {
+  return (row & GI_SURFACE_INSTANCE_MASK) |
+    (u32(round(clamp(depth, 0.0, 1.0) * f32(GI_SURFACE_DEPTH_MASK))) << GI_SURFACE_DEPTH_SHIFT) |
+    (u32(round(clamp(share, 0.0, 1.0) * f32(GI_SURFACE_SHARE_MASK))) << GI_SURFACE_SHARE_SHIFT);
+}
+
+fn giSurfaceDepth(surface: u32) -> f32 {
+  return f32((surface >> GI_SURFACE_DEPTH_SHIFT) & GI_SURFACE_DEPTH_MASK) / f32(GI_SURFACE_DEPTH_MASK);
+}
+
+fn giSurfaceShare(surface: u32) -> f32 {
+  return f32((surface >> GI_SURFACE_SHARE_SHIFT) & GI_SURFACE_SHARE_MASK) / f32(GI_SURFACE_SHARE_MASK);
+}
+
 // Voxel stamp of toroidal texel t of clipmap k.
 fn giVoxelStamp(k: u32, t: vec3u) -> u32 {
   let n = params.voxelClipmaps[k].size;
@@ -352,7 +368,7 @@ fn giHitLighting(p: vec3f, dir: vec3f, mark: bool) -> vec3f {
       let row = surface & GI_SURFACE_INSTANCE_MASK;
       var emitted = vec3f(0.0);
       if (row < arrayLength(&materials)) {
-        emitted = materials[row].emissive * params.preExposure;
+        emitted = materials[row].emissive * (params.preExposure * giSurfaceShare(surface));
       }
       sum += (giUnpackRadiance(radianceWords[word]) + emitted) * ww;
       weight += ww;
@@ -578,6 +594,105 @@ fn lightGrid(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) 
 
 // --- voxelSurface ---------------------------------------------------------------------------------------------------
 
+// The instance of a brick's list nearest to p (x; GI_NONE: none within cap) and its distance's bits (y).
+fn giNearestInstance(first: u32, count: u32, k: u32, p: vec3f, fieldVoxel: f32, cap: f32) -> vec2u {
+  var nearest = cap;
+  var row = GI_NONE;
+  for (var i = 0u; i < count; i++) {
+    let r = pairs[first + i];
+    let d = fieldInstanceDistance(r, p, fieldVoxel, cap, k);
+    if (d < nearest) {
+      nearest = d;
+      row = r;
+    }
+  }
+  return vec2u(row, bitcast<u32>(nearest));
+}
+
+// Rays a side across a face an emitter is in, and the most steps of one.
+const GI_SHARE_RAYS: u32 = 8u;
+const GI_SHARE_STEPS: u32 = 24u;
+
+// What the face f of the voxel (voxel metres wide, in clipmap k) whose middle is entry sees, from the brick's list of
+// count instances from first: a VOXEL_SURFACE word. The instance the ray through its middle meets first, to half a
+// field voxel; but where an emitter stands in the voxel, rays all over the face say how much of what it sees is the
+// emitter, and a face that sees any of it is the emitter's, by that share. So the light a World takes of a panel is its
+// area's wherever it stands on the grid (K136): by the middle alone a 1.4 m2 panel was 1.1 to 4.6 m2 of 1 m voxels.
+fn giFaceSurface(first: u32, count: u32, k: u32, entry: vec3f, f: u32, fieldVoxel: f32, voxel: f32) -> u32 {
+  let normal = giFaceNormal(f);
+  let cap = voxel * 2.0;
+  var found = GI_SURFACE_EMPTY;
+  var t = 0.0;
+  for (var step = 0u; step < 8u && t <= voxel; step++) {
+    let at = giNearestInstance(first, count, k, entry - normal * t, fieldVoxel, cap);
+    let nearest = bitcast<f32>(at.y);
+    if (at.x != GI_NONE && nearest < fieldVoxel * 0.5) {
+      found = giSurfaceWord(at.x, t / voxel, 1.0);
+      break;
+    }
+    t += max(nearest, voxel * 0.125);
+  }
+  // Whether an emitter's box reaches the voxel.
+  let middle = entry - normal * (voxel * 0.5);
+  let reach = vec3f(voxel * 0.5 + fieldVoxel * 0.5);
+  var glows = false;
+  for (var i = 0u; i < count; i++) {
+    let r = pairs[first + i];
+    if ((instances[r].flags & FIELD_INSTANCE_FLAG_EMISSIVE) != 0u) {
+      glows = glows || (all(instances[r].boxMin <= middle + reach) && all(instances[r].boxMax >= middle - reach));
+    }
+  }
+  if (!glows) {
+    return found;
+  }
+  let across = abs(normal.yzx);
+  let up = abs(normal.zxy);
+  // Each ray goes on to a tenth of a field voxel: at the half the middle's stops at, a panel is wider than it is.
+  var seen = 0.0;
+  var lit = 0.0;
+  var depths = 0.0;
+  var emitter = GI_NONE; // the emitter most of the lit rays meet, by their majority vote
+  var votes = 0u;
+  for (var ray = 0u; ray < GI_SHARE_RAYS * GI_SHARE_RAYS; ray++) {
+    let cell = (vec2f(f32(ray % GI_SHARE_RAYS), f32(ray / GI_SHARE_RAYS)) + vec2f(0.5)) / f32(GI_SHARE_RAYS) - vec2f(0.5);
+    let start = entry + (across * cell.x + up * cell.y) * voxel;
+    var s = 0.0;
+    var at = vec2u(GI_NONE, 0u);
+    for (var step = 0u; step < GI_SHARE_STEPS; step++) {
+      at = giNearestInstance(first, count, k, start - normal * s, fieldVoxel, cap);
+      if (bitcast<f32>(at.y) < fieldVoxel * 0.1 || s >= voxel) {
+        break;
+      }
+      s = min(s + max(bitcast<f32>(at.y), voxel / 32.0), voxel);
+    }
+    if (at.x == GI_NONE || bitcast<f32>(at.y) >= fieldVoxel * 0.5) {
+      continue;
+    }
+    seen += 1.0;
+    if ((instances[at.x].flags & FIELD_INSTANCE_FLAG_EMISSIVE) == 0u) {
+      continue;
+    }
+    lit += 1.0;
+    depths += s;
+    if (votes == 0u) {
+      emitter = at.x;
+    }
+    if (emitter == at.x) {
+      votes += 1u;
+    } else {
+      votes -= 1u;
+    }
+  }
+  if (lit == 0.0) {
+    // The middle's ray may have stopped beside the emitter, half a field voxel off its edge.
+    if (found != GI_SURFACE_EMPTY && (instances[found & GI_SURFACE_INSTANCE_MASK].flags & FIELD_INSTANCE_FLAG_EMISSIVE) != 0u) {
+      return giSurfaceWord(found, giSurfaceDepth(found), 0.0);
+    }
+    return found;
+  }
+  return giSurfaceWord(emitter, depths / (lit * voxel), lit / seen);
+}
+
 @compute @workgroup_size(${GI_WORKGROUP})
 fn voxelSurface(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) lid: u32) {
   let wid = vec3u(wg.y * ${GI_DISPATCH_X}u + wg.x, 0u, 0u);
@@ -600,7 +715,6 @@ fn voxelSurface(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_inde
     fieldWorldBrick(i32(coord.y), originBrick.y, bricksPerAxis),
     fieldWorldBrick(i32(coord.z), originBrick.z, bricksPerAxis));
   let fieldVoxel = c.voxel / (8.0 / f32(m));
-  let cap = c.voxel * 2.0;
   let tasks = m * m * m * GI_VOXEL_FACES;
   for (var task = lid; task < tasks; task += ${GI_WORKGROUP}u) {
     let f = task % GI_VOXEL_FACES;
@@ -609,28 +723,7 @@ fn voxelSurface(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_inde
     let w = worldBrick * i32(m) + local;
     let normal = giFaceNormal(f);
     let entry = (vec3f(w) + vec3f(0.5) + normal * 0.5) * c.voxel;
-    var t = 0.0;
-    var found = GI_SURFACE_EMPTY;
-    for (var step = 0u; step < 8u && t <= c.voxel; step++) {
-      let p = entry - normal * t;
-      var nearest = cap;
-      var row = GI_NONE;
-      for (var i = 0u; i < brick.pairs; i++) {
-        let r = pairs[brick.firstPair + i];
-        let d = fieldInstanceDistance(r, p, fieldVoxel, cap, k);
-        if (d < nearest) {
-          nearest = d;
-          row = r;
-        }
-      }
-      if (row != GI_NONE && nearest < fieldVoxel * 0.5) {
-        let depth = u32(clamp(t / c.voxel, 0.0, 1.0) * 255.0);
-        found = (row & GI_SURFACE_INSTANCE_MASK) | (depth << GI_SURFACE_DEPTH_SHIFT);
-        break;
-      }
-      t += max(nearest, c.voxel * 0.125);
-    }
-    surfaceWords[giFaceWord(k, w, f)] = found;
+    surfaceWords[giFaceWord(k, w, f)] = giFaceSurface(brick.firstPair, brick.pairs, k, entry, f, fieldVoxel, c.voxel);
   }
 }
 
@@ -675,6 +768,43 @@ fn giLightAt(l: GiLight, p: vec3f, n: vec3f, voxel: f32) -> vec3f {
   return l.color * giCookieAt(l.cookie, p, voxel) * (giLightFalloff(d, l.range) * near * cone * ndl);
 }
 
+fn giInstanceAlbedo(surface: u32) -> vec3f {
+  let row = surface & GI_SURFACE_INSTANCE_MASK;
+  if (row < arrayLength(&materials)) {
+    return materials[row].albedo;
+  }
+  return vec3f(1.0);
+}
+
+// The albedo of world voxel w's face f, whose surface word is surface. A face an emitter covers a part of holds the
+// emitter alone, so the rest of it is as the faces beside it that see none (a black panel doesn't blacken the ceiling
+// it hangs from); the emitter's own where there is none.
+fn giFaceAlbedo(k: u32, w: vec3i, f: u32, surface: u32) -> vec3f {
+  let own = giInstanceAlbedo(surface);
+  let share = giSurfaceShare(surface);
+  if (share >= 1.0) {
+    return own;
+  }
+  let axis = vec3i(abs(giFaceNormal(f)));
+  var sum = vec3f(0.0);
+  var beside = 0.0;
+  for (var i = 0u; i < 4u; i++) {
+    let way = select(axis.yzx, axis.zxy, i >= 2u) * select(-1, 1, (i & 1u) == 0u);
+    if (!giHoldsVoxel(k, w + way)) {
+      continue;
+    }
+    let other = surfaceWords[giFaceWord(k, w + way, f)];
+    if (other != GI_SURFACE_EMPTY && giSurfaceShare(other) >= 1.0 && (other & GI_SURFACE_INSTANCE_MASK) != (surface & GI_SURFACE_INSTANCE_MASK)) {
+      sum += giInstanceAlbedo(other);
+      beside += 1.0;
+    }
+  }
+  if (beside == 0.0) {
+    return own;
+  }
+  return mix(sum / beside, own, share);
+}
+
 @compute @workgroup_size(${GI_WORKGROUP})
 fn voxelLight(@builtin(global_invocation_id) gid: vec3u) {
   let id = vec3u(gid.y * ${GI_DISPATCH_X * GI_WORKGROUP}u + gid.x, 0u, 0u);
@@ -715,7 +845,7 @@ fn voxelLight(@builtin(global_invocation_id) gid: vec3u) {
   }
   let w = clip.originVoxel + vec3i(giWrap(t.x - clip.originVoxel.x, n), giWrap(t.y - clip.originVoxel.y, n), giWrap(t.z - clip.originVoxel.z, n));
   let normal = giFaceNormal(f);
-  let depth = f32(surface >> GI_SURFACE_DEPTH_SHIFT) / 255.0;
+  let depth = giSurfaceDepth(surface);
   let p = (vec3f(w) + vec3f(0.5) + normal * (0.5 - depth)) * clip.voxel;
   let origin = p + normal * (clip.voxel * 0.5);
   var direct = vec3f(0.0); // E: the sun and the local lights (giFaceRadiance divides it by π)
@@ -765,11 +895,7 @@ fn voxelLight(@builtin(global_invocation_id) gid: vec3u) {
   }
   // One bounce: the world probes' irradiance (last frames' light); a voxel in use stamps the probes it reads.
   let bounced = giProbeIrradiance(p, normal, origin, normal, used);
-  let row = surface & GI_SURFACE_INSTANCE_MASK;
-  var albedo = vec3f(1.0);
-  if (row < arrayLength(&materials)) {
-    albedo = materials[row].albedo;
-  }
+  let albedo = giFaceAlbedo(k, w, f, surface);
   radianceWords[word] = giPackRadiance(giFaceRadiance(albedo, direct, bounced));
   atomicAdd(&giCounters.facesLit, 1u);
 }

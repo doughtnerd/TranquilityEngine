@@ -9,7 +9,7 @@
 
 mod kernel_eval;
 
-use kernel_eval::{word, Evaluator, Read};
+use kernel_eval::{without_switches, word, Evaluator, Read};
 
 const TEXT: &str = include_str!("../../render-core/src/kernels/gi.wgsl");
 const KERNELS: &str = include_str!("../../render-core/src/kernels/gi.rs");
@@ -35,7 +35,7 @@ fn unpack2x16float(w: u32) -> vec2f {
 }
 ",
     );
-    Evaluator::new(&text)
+    Evaluator::new(&without_switches(&text))
 }
 
 fn half(value: f32) -> u32 {
@@ -779,4 +779,126 @@ fn a_surface_sends_on_the_light_it_is_seen_by() {
     let held = floats(&mut room("PROBE_PUBLISH", false), "giVolumeSh", &[0, 3, 2, 4]);
     let gathered = irradiance(&mut room("GATHER_INTEGRATE", false), [0.3, 1.7, 1.0], [0.0, 1.0, 0.0]);
     assert!((held[0] - 1.0).abs() < 1e-5 && (gathered - 1.0).abs() < 1e-3, "{held:?}, {gathered}");
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// A glowing panel on the lighting voxels (fault K136)
+
+/// A field's instance (`gi/layout.ts`' `INSTANCE`): a box of `size` metres round `middle`.
+fn box_row(middle: [f32; 3], size: [f32; 3], emits: bool) -> [u32; 24] {
+    let mut row = [0u32; 24];
+    for a in 0..3 {
+        row[a * 4 + a] = (1.0 / size[a]).to_bits();
+        row[a * 4 + 3] = (-middle[a] / size[a]).to_bits();
+        row[12 + a] = (middle[a] - size[a] * 0.5).to_bits();
+        row[16 + a] = (middle[a] + size[a] * 0.5).to_bits();
+    }
+    // (its local distance times its least scale is a bound under the real one)
+    row[15] = size.iter().copied().fold(f32::MAX, f32::min).to_bits();
+    row[19] = size.iter().copied().fold(0.0, f32::max).to_bits();
+    row[20] = BOX << 28;
+    row[21] = 1f32.to_bits();
+    row[22] = if emits { EMISSIVE } else { 0 };
+    row
+}
+
+/// `INSTANCE_SOURCE.BOX` and `INSTANCE_FLAGS.EMISSIVE` (`distanceField/layout.ts`).
+const BOX: u32 = 2;
+const EMISSIVE: u32 = 16;
+/// The lighting voxels' metres at `medium` and at `high`, and a field voxel's share of one.
+const VOXELS: [f32; 2] = [102.4 / 96.0, 0.8];
+const FIELD: f32 = 0.25;
+/// A panel under a ceiling, in metres: the ceiling's lower face, and the panel's size.
+const CEILING: f32 = 3.5;
+const PANEL: [f32; 3] = [1.4, 0.1, 1.0];
+/// The face of a voxel that looks down.
+const DOWN: u32 = 3;
+
+/// The kernel with a ceiling and the panel, at `at` and turned by `turn` about the vertical, as one brick's list.
+fn under_a_ceiling(name: &str, at: [f32; 2], turn: f32) -> Evaluator {
+    let mut module = module(name);
+    let ceiling = box_row([0.0, CEILING + 0.1, 0.0], [20.0, 0.2, 20.0], false);
+    let middle = [at[0], CEILING - 0.05, at[1]];
+    let mut panel = box_row(middle, PANEL, true);
+    let (sine, cosine) = turn.sin_cos();
+    for (row, axis, size) in [(0, [cosine, 0.0, sine], PANEL[0]), (2, [-sine, 0.0, cosine], PANEL[2])] {
+        for a in 0..3 {
+            panel[row * 4 + a] = (axis[a] / size).to_bits();
+        }
+        panel[row * 4 + 3] = (-(axis[0] * middle[0] + axis[2] * middle[2]) / size).to_bits();
+    }
+    let half = [(cosine * PANEL[0]).abs() + (sine * PANEL[2]).abs(), (sine * PANEL[0]).abs() + (cosine * PANEL[2]).abs()];
+    for (a, half) in [(0, half[0] / 2.0), (2, half[1] / 2.0)] {
+        panel[12 + a] = (middle[a] - half).to_bits();
+        panel[16 + a] = (middle[a] + half).to_bits();
+    }
+    module.bind("instances", [ceiling, panel].concat());
+    module.bind("pairs", vec![0, 1]);
+    module
+}
+
+/// The surface words of the faces that look down, of the voxels round the panel, in the layer its lower face is in.
+fn faces_down(module: &mut Evaluator, voxel: f32, at: [f32; 2]) -> Vec<u32> {
+    let layer = ((CEILING - PANEL[1]) / voxel).floor();
+    let first = at.map(|at| ((at - 1.0) / voxel).floor() as i32);
+    let last = at.map(|at| ((at + 1.0) / voxel).floor() as i32);
+    let mut words = Vec::new();
+    for z in first[1]..=last[1] {
+        for x in first[0]..=last[0] {
+            let entry = [(x as f32 + 0.5) * voxel, layer * voxel, (z as f32 + 0.5) * voxel];
+            let arguments: Vec<u32> = [0, 2, 0].into_iter().chain(bits(&entry)).chain([DOWN]).chain(bits(&[voxel * FIELD, voxel])).collect();
+            words.push(word(module.call("giFaceSurface", &arguments)[0]));
+        }
+    }
+    words
+}
+
+/// A panel lights the World by its area, wherever it stands on the voxels' grid and however it is turned: by the ray
+/// through a face's middle alone its 1.4 m² were 2.28 at `medium` in the ball room, and 1.1 to 4.6 as it moved.
+#[test]
+fn a_glowing_panel_lights_the_world_by_its_area() {
+    let area = PANEL[0] * PANEL[2];
+    for voxel in VOXELS {
+        for (at, turn) in [([0.4, 3.2], 0.0), ([0.0, 0.0], 0.0), ([0.53, 0.27], 0.0), ([0.8, 0.13], 0.5), ([0.3, 0.6], 0.785)] {
+            let mut module = under_a_ceiling("VOXEL_SURFACE", at, turn);
+            let words = faces_down(&mut module, voxel, at);
+            assert!(words.iter().all(|&word| word != NONE), "the ceiling is over every voxel");
+            let lit: f32 = words.iter().filter(|&&word| word & 0xfffff == 1).map(|word| (word >> 26) as f32 / 63.0).sum();
+            let found = lit * voxel * voxel;
+            assert!((found / area - 1.0).abs() < 0.15, "{voxel} m, at {at:?} turned {turn}: {found} m² of {area}");
+            // the ceiling's own faces are whole
+            assert!(words.iter().all(|word| word & 0xfffff == 1 || word >> 26 == 63));
+        }
+    }
+}
+
+/// A face a black panel covers a part of sends on the light of the ceiling it hangs from for the rest, which the faces
+/// beside it see; one it covers whole, and one with nothing else beside it, sends on the panel's own.
+#[test]
+fn a_black_panel_does_not_blacken_the_ceiling_it_hangs_from() {
+    let mut module = module("VOXEL_LIGHT");
+    let (size, full) = (4u32, 63u32 << 26);
+    let mut params = vec![0u32; module.words_of("params").expect("the params")];
+    // `GiVoxelClipmap` 0: its voxel, size and flags
+    (params[3], params[7], params[10]) = (1f32.to_bits(), size, 1);
+    module.bind("params", params);
+    // `GiMaterial`: the ceiling's colour, and the panel's black
+    let ceiling = [0.8f32, 0.6, 0.4];
+    module.bind("materials", bits(&ceiling).chain([1f32.to_bits(), 0, 0, 0, 0]).chain([0; 8]).collect());
+    let at = |x: u32, z: u32| (DOWN * size * size * size + x + size * (1 + size * z)) as usize;
+    let mut ask = |beside: u32, share: u32| {
+        let mut surface = vec![NONE; (size * size * size * 6) as usize];
+        for (x, z) in [(0, 1), (2, 1), (1, 0), (1, 2)] {
+            surface[at(x, z)] = beside;
+        }
+        let word = 1 | share << 26;
+        module.bind("surfaceWords", surface);
+        floats(&mut module, "giFaceAlbedo", &[0, 1, 1, 1, DOWN, word])
+    };
+    let near = |got: &[f32], share: f32| got.iter().zip(ceiling).all(|(got, of)| (got - of * (1.0 - share)).abs() < 1e-5);
+    assert!(near(&ask(full, 21), 1.0 / 3.0), "{:?}", ask(full, 21));
+    assert!(near(&ask(full, 0), 0.0));
+    assert_eq!(ask(full, 63), [0.0; 3]);
+    assert_eq!(ask(NONE, 21), [0.0; 3], "nothing beside it");
+    assert_eq!(ask(1 | 21 << 26, 21), [0.0; 3], "only the panel beside it");
 }

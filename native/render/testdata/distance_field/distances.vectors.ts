@@ -27,6 +27,7 @@ const sheetBox = rule<(box: number, voxel: number) => number>("fieldSheetBoxDist
 const thickness = rule<(voxel: number, scaleMin: number) => number>("fieldSheetThickness");
 const bound = rule<(local: number, scaleMin: number, box: number) => number>("fieldInstanceBound");
 const meshLocal = rule<(value: number, voxel: number, outside: number) => number>("fieldMeshLocal");
+const ownBox = rule<(over: Vec3, x: Vec3, y: Vec3, z: Vec3) => number>("fieldOwnBoxDistance");
 const useMip = rule<(clipmap: number, flags: number) => boolean>("fieldUseMeshMip");
 
 /** A turned, unevenly scaled and moved matrix, column-major. */
@@ -79,9 +80,9 @@ it("writes how far a point is from each thing", () => {
     [INSTANCE_SOURCE.QUAD]: [-0.5, -0.5, 0, 0.5, 0.5, 0],
     [INSTANCE_SOURCE.HEIGHTMAP]: [0, -2, 0, 6, 3, 4.5],
   };
-  const rows: { kind: number; index: number; at: number[] }[] = [];
+  const rows: { kind: number; index: number; at: number[]; box: number[] }[] = [];
   const add = (kind: number, index: number, box: number[], m: number[]): void => {
-    rows[table.add(m, { source: (kind << INSTANCE_SOURCE.KIND_SHIFT) | index, localBox: box, coverage: 1, flags: 0, material: NONE })] = { kind, index, at: m.slice(12, 15) };
+    rows[table.add(m, { source: (kind << INSTANCE_SOURCE.KIND_SHIFT) | index, localBox: box, coverage: 1, flags: 0, material: NONE })] = { kind, index, at: m.slice(12, 15), box };
   };
   for (const kind of Object.keys(boxes).map(Number)) {
     const uneven = kind !== INSTANCE_SOURCE.HEIGHTMAP;
@@ -105,7 +106,7 @@ it("writes how far a point is from each thing", () => {
     return sum;
   };
   const distance = (row: number, p: Vec3, voxel: number, cap: number, clipmap: number): number => {
-    const at = row * INSTANCE.WORDS, f = table.f32, { kind, index } = rows[row]!;
+    const at = row * INSTANCE.WORDS, f = table.f32, { kind, index, box: local0 } = rows[row]!;
     const vec = (word: number): Vec3 => [f[at + word]!, f[at + word + 1]!, f[at + word + 2]!];
     let box = boxDistance(p, vec(INSTANCE.BOX_MIN), vec(INSTANCE.BOX_MAX));
     if (kind === INSTANCE_SOURCE.PLANE || kind === INSTANCE_SOURCE.QUAD) box = sheetBox(box, voxel);
@@ -123,7 +124,12 @@ it("writes how far a point is from each thing", () => {
       const [h, gx, gz] = sampleHeightmap(heights, map.columns, map.rows, map.cell, local[0], local[2], [0, 0, 0]);
       d = heightfieldDistance(local[1], h, gx, gz);
     } else if (kind !== INSTANCE_SOURCE.NONE) d = sdShape(kind, local, thickness(voxel, scaleMin));
-    return d >= FAR / 2 ? FAR : bound(d, scaleMin, box);
+    if (d >= FAR / 2) return FAR;
+    // off its own box, that box's distance (a terrain's is its world box')
+    const over = local.map((v, k) => (kind === INSTANCE_SOURCE.HEIGHTMAP ? 0 : Math.max(local0[k]! - v, v - local0[k + 3]!, 0))) as Vec3;
+    let own = ownBox(over, vec(INSTANCE.WORLD_TO_LOCAL), vec(INSTANCE.WORLD_TO_LOCAL + 4), vec(INSTANCE.WORLD_TO_LOCAL + 8));
+    if (kind === INSTANCE_SOURCE.PLANE || kind === INSTANCE_SOURCE.QUAD) own = sheetBox(own, voxel);
+    return bound(d, scaleMin, Math.max(box, own));
   };
 
   const hex = (words: ArrayLike<number>): string => Array.from(words, (w) => (w >>> 0).toString(16)).join(" ");
@@ -139,7 +145,7 @@ it("writes how far a point is from each thing", () => {
   for (let n = 0; n < 40; n++) {
     const clipmap = n % 4, voxel = 0.2 * 2 ** clipmap, reach = 3 + clipmap * 2;
     // anywhere in the scene, then near one of its things
-    const { at } = rows[n % rows.length]!, spread = n % 2 === 0 ? [reach, 2.5, reach] : [0.9, 0.9, 0.9], from = n % 2 === 0 ? [0, 0.5, 0] : at;
+    const { at } = rows[n % rows.length]!, spread = n % 2 === 0 ? [reach, 2.5, reach] : [0.5, 0.5, 0.5], from = n % 2 === 0 ? [0, 0.5, 0] : at;
     const p = from.map((v, k) => Math.fround(v + r.in(-spread[k]!, spread[k]!))) as Vec3;
     rows.forEach((_, row) => {
       const cap = row % 5 === 4 ? 2 : FAR;

@@ -66,8 +66,9 @@ describe("GI GPU records (ADR 0784 §4–§6)", () => {
     expect(new Set(names).size).toBe(names.length);
   });
 
-  it("keeps a voxel face's instance and depth in disjoint bits", () => {
-    expect(VOXEL_SURFACE.INSTANCE_MASK & (VOXEL_SURFACE.DEPTH_MASK << VOXEL_SURFACE.DEPTH_SHIFT)).toBe(0);
-    expect((VOXEL_SURFACE.INSTANCE_MASK | (VOXEL_SURFACE.DEPTH_MASK << VOXEL_SURFACE.DEPTH_SHIFT)) >>> 0).toBe(0xffffffff);
+  it("keeps a voxel face's instance, depth and share in disjoint bits that fill the word", () => {
+    const parts = [VOXEL_SURFACE.INSTANCE_MASK, VOXEL_SURFACE.DEPTH_MASK * 2 ** VOXEL_SURFACE.DEPTH_SHIFT, VOXEL_SURFACE.SHARE_MASK * 2 ** VOXEL_SURFACE.SHARE_SHIFT];
+    expect(parts.reduce((sum, part) => sum + part, 0)).toBe(0xffffffff);
+    expect(parts.reduce((all, part) => (all | part) >>> 0, 0)).toBe(0xffffffff);
   });
 });

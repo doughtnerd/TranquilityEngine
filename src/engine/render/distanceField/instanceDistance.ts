@@ -98,21 +98,28 @@ fn fieldInstanceDistance(row: u32, p: vec3f, voxel: f32, cap: f32, clipmap: u32)
   let local = vec3f(dot(inst.worldToLocal[0], p1), dot(inst.worldToLocal[1], p1), dot(inst.worldToLocal[2], p1));
   let index = inst.source & FIELD_SOURCE_INDEX_MASK;
   var d = FIELD_INSTANCE_FAR;
+  var over = vec3f(0.0);
   if (kind == FIELD_SOURCE_MESH) {
     // An instance whose mesh has no field (FIELD_SOURCE_INDEX_MASK, the feed's) is in the table for the views only.
     if (index < arrayLength(&entries)) {
       let entry = entries[index];
       d = fieldMeshLocalAt(entry, local, fieldUseMeshMip(clipmap, entry.flags));
+      over = max(max(entry.localMin - local, local - entry.localMin - vec3f(entry.dims) * entry.voxel), vec3f(0.0));
     }
   } else if (kind == FIELD_SOURCE_HEIGHTMAP) {
     d = fieldHeightmapAt(heightmaps[index], local);
   } else if (kind != FIELD_SOURCE_NONE) {
     d = fieldSdShape(kind, local, fieldSheetThickness(voxel, inst.scaleMin));
+    over = max(abs(local) - fieldShapeHalf(kind), vec3f(0.0));
   }
   if (d >= FIELD_INSTANCE_FAR * 0.5) {
     return FIELD_INSTANCE_FAR;
   }
-  return fieldInstanceBound(d, inst.scaleMin, boxDistance);
+  var own = fieldOwnBoxDistance(over, inst.worldToLocal[0].xyz, inst.worldToLocal[1].xyz, inst.worldToLocal[2].xyz);
+  if (kind == FIELD_SOURCE_PLANE || kind == FIELD_SOURCE_QUAD) {
+    own = fieldSheetBoxDistance(own, voxel);
+  }
+  return fieldInstanceBound(d, inst.scaleMin, max(boxDistance, own));
 }
 
 // A BRICK_COORD's texel brick (x, y, z) and clipmap (w).
