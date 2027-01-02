@@ -3137,3 +3137,16 @@ their own entries above.
 - **Area lights end at their range (0821, row 49).** The owner: "what does unreal or Godot do?" Both give one a range and cull by
   it. The scene's tubes had `range: 10` written in them all along.
 - **The reflections are timed apart** (`core / reflectionRays`, `core / reflectionFilter`): a chain's kernels may have names of their own to be timed under.
+- **Night City at High, 1920x1080, on the laptop: 149.5 ms a frame to 79.7** (2027-01-02, `3bb2591af` to `704e388f0`; the picture is the same but for the neon's reach):
+
+  | What | Before | After | Why |
+  |---|---|---|---|
+  | area lights end at their range | 131.2 | 95.5 | fog 27 to 5, colour 18 to 9 |
+  | `reflectionResolve` reads a tile's rays once | 20.0 | 8.1 | arrays of nine in each pixel were spilled by the compiler |
+  | the history reads the reflections around it the same way | 7.2 | 4.1 | |
+  | the many lights' filter | 9.5 | 8.6 | the eight turning fans were worked out at every pixel (K129); tiles for strips and shared reads gave nothing |
+
+  At 1280x720, which is what High's `upscaling: quality` draws of 1920x1080, the same frame is 38.8 ms. What is left against Babylon's path is the pixels: the core has
+  no upscaler yet (0821, row 48 (a)).
+- **Lessons.** Arrays a pixel fills and reads by index are the first thing to look for in a slow kernel. Two guesses about the many lights' filter were wrong, and its
+  quality levels (which the cost did not follow) and one stopped script said so in a minute. Time the parts first.
