@@ -3034,3 +3034,5 @@ their own entries above.
   machine code not yet optimised stayed so and boxed its numbers in each of its 40 tries. That sample is now taken with the tiers free: five of five under load.
 - **Why `high` is darker than `medium` in the ball room (K136, open).** A glowing panel lights the World by the voxels it falls on, not by its size:
   1.4 m² count as 2.28 at `medium` and as 1.28 at `high`.
+- **K135 is fixed on the laptop too (2027-01-02, `d569da7dd`).** The ball room, bounced light off for 6 s and on again, twice: 3 s after, the ball is at
+  112 of 130 levels and the back wall at 184 of 188; 12 s after, both are within 2 levels. No page errors.
