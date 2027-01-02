@@ -3150,3 +3150,11 @@ their own entries above.
   no upscaler yet (0821, row 48 (a)).
 - **Lessons.** Arrays a pixel fills and reads by index are the first thing to look for in a slow kernel. Two guesses about the many lights' filter were wrong, and its
   quality levels (which the cost did not follow) and one stopped script said so in a minute. Time the parts first.
+- **The temporal upscaler, brought forward from CM6 (D10′; 2027-01-02, `1dc06cd97`): Night City at High, 1080p, 79.4 to 40.6 ms of GPU time.** Every pass before the
+  anti-aliasing draws at the tier's `upscaling` scale, and the anti-aliasing puts its frames together at the size shown (TSR's order; the sample counts are its
+  too). Babylon took 36 to 38 ms of the same row, at the same scale.
+- **What its picture showed, fixed (`44640d48c`; 41.5 ms).** The far street's lamps were gone: thinner than a pixel drawn, most frames miss them, and the box of such a
+  frame's nine pixels threw them out of the history. TSR looks for thin geometry for this, but Epic doesn't tell its kernels; FSR 2's locks are the same idea with
+  the source open (MIT), and are what was built. On the CPU a lamp a pixel high came out at 0.03 of its light and now at 0.79. The full-size picture was losing its farthest
+  lamps too, and has them now. The road was soft: materials now read finer levels by Unreal's automatic view mip bias. Looked at on the laptop against the full-size picture.
+  Not yet measured: how much the kept lamps flicker on High (the laptop's permission check refused the run; the default tier there is Ultra, which doesn't upscale, and says nothing of it).

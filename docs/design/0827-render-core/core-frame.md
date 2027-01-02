@@ -362,7 +362,7 @@ its aarch64 run waiting on the owner's O-3. Neither carries days here; the sizin
 | D8c‴ | f5 | GPU particles | R | 2.5 | D8a | captures |
 | D11d | f5 | SSR | R | 2.5 | D1 | captures |
 | D19 | f5 | Warm-up, readiness, tier change | R | 10 | C4b, D2 | gap at most 250 ms at 400 shaders |
-| D10′ | f6 (TAA brought forward into CM4, 2027-01-02: built; the upscaler stays in CM6) | TAA and upscaler | I → R: it read Babylon's colour across the inverted seam; now the core's own targets | 10 | D1, C15 | captures under the rule with TAA on |
+| D10′ | f6 (TAA brought forward into CM4, 2027-01-02: built, and the upscaler with it; sharpening and dynamic resolution stay in CM6) | TAA and upscaler | I → R: it read Babylon's colour across the inverted seam; now the core's own targets | 10 | D1, C15 | captures under the rule with TAA on |
 | D11a″ | f6 | Post chain A, the rest: bloom, exposure, grading, flares, Panini, FXAA (split) | R | 8 (of D11a's 10) | D1 | captures per effect |
 | D11b′ | f6 | Depth of field, motion blur | R | 7.5 | D1, C15 | captures |
 | E1 | f6 | UI layer without `@babylonjs/gui`: canvas upload, text, world canvases | R | 15 | F2 | UI captures equal |
