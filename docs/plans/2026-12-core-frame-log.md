@@ -3072,3 +3072,9 @@ their own entries above.
   messages.
 - **The laptop's run of K141 (2027-01-02, `92748fb45`): the smudge is gone.** `gi-panel` and `gi-still` at `medium`, no page errors. Cut out at full size
   and 15 pictures a second, the strip under the ceiling jumps by 2.1 of 255 at most, by 15.6 in the recording before the fixes.
+- **The new views on the laptop (2027-01-02, `14ef8e3ad`, `medium`, no page errors).** The lit corner (K126), the slowly turning sheet (K138) and the
+  polished floor and ball (K139) are right, and the fog's shafts are smooth with its smoothing on. `gi-dim` showed a new fault: a ragged dark patch
+  when the panel goes out (K143).
+- **A light that goes out goes out evenly (K143; 2027-01-02).** The picture's lag is measured at the probes and shortens the pixels' history. The checks it
+  can affect passed: 175 Vitest tests, 50 Rust tests, one typecheck, `--check`, and the 21 GI kernels through Tint, no messages. Lesson: K141's
+  tests counted a wall that follows its light as a smudge; what makes a smudge is a pixel that leaves those around it. To be seen on the laptop.
