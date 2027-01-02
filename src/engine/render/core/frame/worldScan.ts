@@ -50,7 +50,6 @@ const KEYS = [
   "renderTextures",
   "materialVariants",
   "msaa",
-  "taa",
   "fxaa",
   "upscaling",
   "ssr",
@@ -212,10 +211,8 @@ export class WorldScan {
     const gathered = giCameraPlan(giRulesOf(world, null), antialias, main.projection !== "orthographic", false);
     if (passes.ssr && (gathered === null || gathered.reflections === "off")) this.say("ssr");
     if (passes.ssgi && gathered === null) this.say("ssgi");
-    if (antialias === "taa") {
-      this.say("taa");
-      if (tier.upscaling !== "nativeAA") this.say("upscaling");
-    }
+    // (TAA itself is drawn: task D10′)
+    if (antialias === "taa" && tier.upscaling !== "nativeAA") this.say("upscaling");
     if (antialias === "fxaa" || antialias === "smaa") this.say("fxaa");
   }
 

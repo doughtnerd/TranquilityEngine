@@ -55,7 +55,7 @@ use render_shader::sky::{compose, entry, Module, AROUND_SIZE, SCATTERING_SIZE, T
 
 use super::environment::Baked as SkyLight;
 use super::kinds::screen_pass::{
-    bind_block, bind_texture, block, block_entry, blocks_bytes, draw_view, view_of, Kept, Lens, BLOCK_WORDS,
+    bind_block, bind_texture, block, block_entry, blocks_bytes, draw_view, seen_before, view_of, Kept, Lens, BLOCK_WORDS,
     VIEW_COMMANDS,
 };
 use super::kinds::Run;
@@ -794,11 +794,10 @@ pub(super) fn setup(
 
     let table = frame.scene.views();
     // SAFETY: read between the plan that published the table and the frame's last pass; nothing writes it.
-    let (clears, ids, previous, shifts) = unsafe {
+    let (clears, ids, shifts) = unsafe {
         (
             table.column(View::clear),
             table.column(View::view_id),
-            table.column(View::prev_view_projection),
             table.column(View::origin_shift),
         )
     };
@@ -831,7 +830,7 @@ pub(super) fn setup(
         let seen = Seen { at, set, rect, clouds: [left, top, right - left, bottom - top], goes_on };
         // (a mirror shows the World as an eye sees it: with the sun's disc and the stars)
         let marched = [marches, false, targets.is_face(set) && !targets.is_mirror(set)];
-        block(&mut state.blocks, &words(&lens, &seen, &previous[row], shifts[row], marched, jitter));
+        block(&mut state.blocks, &words(&lens, &seen, &seen_before(frame, row), shifts[row], marched, jitter));
         state.views.push(seen);
         state.now.push(now);
     }

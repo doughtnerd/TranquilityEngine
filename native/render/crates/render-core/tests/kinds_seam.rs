@@ -509,7 +509,7 @@ fn a_batch_that_crossfades_draws_with_the_templates_fade_from_its_instances_and_
     for _ in 0..WARM {
         scene.frame(&mut kinds);
     }
-    // two frames in a row: the view's dither index is the same in both (no temporal resolve before CM6)
+    // two frames in a row: the view's dither index is the same in both (its picture is not moved)
     for frame in 0..2 {
         scene.device.inner.take_log();
         scene.device.take_writes();

@@ -15,7 +15,7 @@ use super::changes::Told;
 use super::rules::Tier;
 use crate::graph::GraphState;
 use crate::kernels::lights::layout::{params, view_flags, GRID_COARSE, GRID_SLICES, GRID_TILE, LIST_TILE};
-use crate::passes::kinds::screen_pass::{geometry_views, view_of, Kept, Lens, Seen};
+use crate::passes::kinds::screen_pass::{geometry_views, seen_before, view_of, Kept, Lens, Seen};
 use crate::passes::scene::OwnTargets;
 use crate::FrameContext;
 
@@ -222,10 +222,9 @@ impl Views {
         self.whole = true;
         let table = frame.scene.views();
         // SAFETY: read between the plan that published the table and the frame's last pass; nothing writes it.
-        let (ids, clips, shifts, exposures) = unsafe {
+        let (ids, shifts, exposures) = unsafe {
             (
                 table.column(View::view_id),
-                table.column(View::prev_view_projection),
                 table.column(View::origin_shift),
                 table.column(View::exposure),
             )
@@ -287,7 +286,7 @@ impl Views {
                 view: if seen.set == 0 { FIRST + slot as u16 } else { view_of(seen.set) },
                 now,
                 lens,
-                previous: previous(&clips[row], shifts[row]),
+                previous: previous(&seen_before(frame, row), shifts[row]),
                 exposure: if exposure.is_finite() && exposure > 0.0 { exposure } else { 1.0 },
                 goes_on,
                 still: shifts[row][..3] == [0.0; 3],

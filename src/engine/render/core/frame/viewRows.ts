@@ -237,7 +237,10 @@ export class ViewRows {
       r.layerMask = c.cullingMask >>> 0;
       r.projection = v.projection === "orthographic" ? 1 : 0;
       const background = c.backgroundColor;
-      r.flags = background ? VIEW_REQUEST_FLAGS.BACKGROUND : 0;
+      // Temporal anti-aliasing (task D10′): the planner moves the picture by part of a pixel, another each frame, and
+      // the core puts the frames together. An orthographic camera has none (`worldScan.ts`: it takes SMAA there).
+      const moves = r.projection === 0 && Graphics.tier.antialias === "taa";
+      r.flags = (background ? VIEW_REQUEST_FLAGS.BACKGROUND : 0) | (moves ? VIEW_REQUEST_FLAGS.JITTER : 0);
       if (background) {
         const into = r.background as Float32Array;
         into[0] = background.r;

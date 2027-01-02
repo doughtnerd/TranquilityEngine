@@ -75,7 +75,6 @@ export const CANNOT_DRAW: readonly CannotDrawEntry[] = [
   { key: "materialVariants", what: "model material variants", task: "CM5" },
   // The passes the quality tier asks for (`worldScan.ts`).
   { key: "msaa", what: "MSAA", task: "F21" },
-  { key: "taa", what: "TAA", task: "D10′" },
   { key: "fxaa", what: "FXAA and SMAA", task: "D11a″" },
   { key: "upscaling", what: "upscaling", task: "D10′" },
   { key: "ssr", what: "screen-space reflections", task: "D11d" },

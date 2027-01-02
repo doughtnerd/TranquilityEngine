@@ -156,6 +156,34 @@ impl Lens {
     }
 }
 
+/// What a pass that keeps something a pixel takes for the frame before's world to clip space in the view of row `view`:
+/// that frame's own, with this frame's move of the picture (`View.jitter`) in place of that frame's. So what stood still
+/// before a still camera is found in the pixel it is in now, and what is kept is read as it was stored: looked up by where
+/// that frame drew it, it would lie up to a pixel away, and every frame would smooth it once more. (Unreal's velocities
+/// have both moves taken out, which is the same place.) What was drawn with the matrix itself, a depth pyramid, is looked up
+/// by `View.prev_view_projection`.
+pub fn seen_before(frame: &FrameContext, view: usize) -> [f32; 16] {
+    let views = frame.scene.views();
+    // SAFETY: as `geometry_views`'.
+    let (mut clip, now, before) = unsafe {
+        (
+            views.column(View::prev_view_projection)[view],
+            views.column(View::jitter)[view],
+            views.column(View::prev_jitter)[view],
+        )
+    };
+    move_picture(&mut clip, [now[0] - before[0], now[1] - before[1]]);
+    clip
+}
+
+/// Moves the picture `clip` gives, a matrix to clip space, by `by` of its units.
+pub fn move_picture(clip: &mut [f32; 16], by: [f32; 2]) {
+    for column in clip.chunks_exact_mut(4) {
+        column[0] += by[0] * column[3];
+        column[1] += by[1] * column[3];
+    }
+}
+
 /// The camera is another one when it moved this far in a frame, metres: `render/temporalHistory.ts`' `TAA_RESET_DISTANCE`.
 const CUT_DISTANCE: f32 = 5.0;
 
@@ -175,9 +203,14 @@ impl Kept {
     /// (`render/temporalHistory.ts`' `CameraCutDetector`). `shift`: how far the render origin moved since.
     pub fn goes_on(&self, now: &Kept, shift: [f32; 4]) -> bool {
         let moved: f32 = (0..3).map(|a| now.eye[a] + shift[a] - self.eye[a]).map(|d| d * d).sum();
+        let now_side = |axis: usize| now.rect[2 + axis].max(1) as f32;
         let same_lens = self.projection.iter().zip(&now.projection).enumerate().all(|(at, (before, now))| {
-            // the jitter of a temporal pass moves these a pixel or two
-            let slack = if matches!(at, 8 | 9 | 12 | 13) { 0.01 } else { 1e-5 * before.abs().max(1.0) };
+            // the anti-aliasing moves these by less than a pixel (`View.jitter`), which is 2 parts of the side
+            let slack = match at {
+                8 | 12 => 2.0 / now_side(0),
+                9 | 13 => 2.0 / now_side(1),
+                _ => 1e-5 * before.abs().max(1.0),
+            };
             (before - now).abs() <= slack
         });
         self.id == now.id
@@ -300,6 +333,21 @@ mod tests {
     };
 
     #[test]
+    fn a_moved_picture_is_moved_by_as_much_wherever_it_is() {
+        let clip = SAW.projection;
+        let mut moved = clip;
+        move_picture(&mut moved, [0.25, -0.5]);
+        for place in [[0.0, 0.0, 1.0, 1.0], [3.0, -2.0, 8.0, 1.0]] {
+            let of = |clip: &[f32; 16]| -> [f32; 2] {
+                let at = |row: usize| (0..4).map(|k| clip[k * 4 + row] * place[k]).sum::<f32>();
+                [at(0) / at(3), at(1) / at(3)]
+            };
+            let (was, now) = (of(&clip), of(&moved));
+            assert_eq!([now[0] - was[0], now[1] - was[1]], [0.25, -0.5]);
+        }
+    }
+
+    #[test]
     fn a_view_goes_on_until_it_jumps_or_is_another() {
         let none = [0.0; 4];
         assert!(SAW.goes_on(&SAW, none));
@@ -312,8 +360,10 @@ mod tests {
         zoomed.projection[0] = 1.1;
         assert!(!SAW.goes_on(&zoomed, none));
         let mut jittered = SAW;
-        jittered.projection[8] = 0.002;
+        jittered.projection[8] = 0.03;
         assert!(SAW.goes_on(&jittered, none));
+        jittered.projection[8] = 0.04;
+        assert!(!SAW.goes_on(&jittered, none));
         for other in [Kept { id: 8, ..SAW }, Kept { set: 1, ..SAW }, Kept { rect: [0, 0, 64, 33], ..SAW }] {
             assert!(!SAW.goes_on(&other, none));
         }

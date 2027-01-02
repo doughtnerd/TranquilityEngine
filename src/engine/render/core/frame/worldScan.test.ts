@@ -48,7 +48,7 @@ afterEach(() => {
 });
 
 /** The keys the scan says for the main view's post-processing and anti-aliasing. */
-const VIEW_KEYS = new Set(["post", "depthOfField", "motionBlur", "ssr", "ssgi", "taa", "upscaling", "fxaa"]);
+const VIEW_KEYS = new Set(["post", "depthOfField", "motionBlur", "ssr", "ssgi", "upscaling", "fxaa"]);
 
 /** Settings that turn each effect on, off again by a value, or leave it off. */
 const VARIANTS: Record<string, unknown>[] = [
@@ -100,10 +100,7 @@ function expected(settings: PostProcessing | null, orthographic: boolean): strin
   const passes = planCameraPasses(effects, false, null, false, null, 0, 0, false, false, false, null, { gi: gathered(orthographic) }).passes;
   if (passes.includes("ssr")) out.push("ssr");
   if (passes.includes("ssgi")) out.push("ssgi");
-  if (effects.antialias === "taa") {
-    out.push("taa");
-    if (t.upscaling !== "nativeAA") out.push("upscaling");
-  }
+  if (effects.antialias === "taa" && t.upscaling !== "nativeAA") out.push("upscaling");
   if (effects.antialias === "fxaa" || effects.antialias === "smaa") out.push("fxaa");
   return out.sort();
 }

@@ -48,6 +48,7 @@ pub mod pack;
 pub mod placed;
 pub mod sky;
 pub mod slots;
+pub mod temporal;
 mod text;
 pub mod variant;
 

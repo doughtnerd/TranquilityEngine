@@ -607,12 +607,6 @@ fn write_material(state: &mut SceneState, frame: &FrameContext, row: u32) {
     }
 }
 
-/// Whether a temporal resolve accumulates a view's frames (TAA, or the temporal upscaler in its place): what lets
-/// the crossfade's dither move each frame (`render_shader::geometry::dither_index`, the engine's
-/// `temporalResolveActive`). The core frame has none before CM6, so every view's pattern holds still; CM6 answers
-/// here from the view's row.
-const TEMPORAL_RESOLVE: bool = false;
-
 /// Writes view row `view`'s record into the scratch, for frame number `number` at `time` seconds, the view's target
 /// being `target` pixels (a shader's view values, ruling R120).
 fn write_view(
@@ -640,7 +634,9 @@ fn write_view(
         eye: eye_of(&matrix),
         // a left-handed view that is not a mirror (Babylon's `vEyePosition.w`)
         eye_w: -1.0,
-        dither: dither_index(number, TEMPORAL_RESOLVE),
+        // a view whose picture is moved has its frames put together (`passes::temporal`; the engine's
+        // `temporalResolveActive`): what is dithered moves each frame there, and holds still anywhere else
+        dither: dither_index(number, c.view_jitter[view] != [0.0; 2]),
         time: time as f32,
         size: [target[0] as f32, target[1] as f32],
     };
@@ -1992,12 +1988,12 @@ pub(super) fn feature(handed: u32) -> &'static str {
 /// What one own-target set makes in the graph at most: its depth, the five G-buffer planes, its scene colour and its
 /// finish; the decals' three planes, their packed texel and the three patches; and the light found on the screen before the colour pass: its layers, and the occlusion's
 /// levels, trace, filter and history (this frame's and the last's); the volumes of its fog, and
-/// its clouds.
-const SET_RESOURCES: usize = 21 + super::froxels::SET_TEXTURES + super::sky::SET_TEXTURES;
+/// its clouds; and its picture over the frames (`passes/temporal.rs`).
+const SET_RESOURCES: usize = 21 + super::froxels::SET_TEXTURES + super::sky::SET_TEXTURES + super::temporal::SET_TEXTURES;
 
 /// The own-target sets a frame has at most (task V1b): own set `k` is the graph's view `k` (its passes are declared
 /// in it, [`OwnTargets::view`]), so as many as the graph has views beside the frame's own (`graph::MAX_VIEWS`, 16),
-/// and as many as the GPU context's texture pool holds without growing (`gpu::TEXTURE_SLOTS`, 360)
+/// and as many as the GPU context's texture pool holds without growing (`gpu::TEXTURE_SLOTS`, 388)
 /// beside the shared set, the shadow maps' names (`graph::names::SHADOW_FORMATS`), the lighting
 /// group's (`lighting::POOL_TEXTURES`), the environment's, the sky's, and the kernel modules', the captures' and the mirrors'
 /// (`lighting::KERNEL_TEXTURES`): six.

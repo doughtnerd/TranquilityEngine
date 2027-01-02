@@ -443,7 +443,7 @@ pub const DITHER_PERIOD: u32 = 16;
 /// `temporalDitherIndex`; Unreal's `DitherTemporalAA`). The pattern moves each frame only while a temporal resolve
 /// accumulates the view's frames (`temporal`: TAA, or the temporal upscaler in its place); without one it holds one
 /// pattern (index 0), since a pattern that moves with nothing to blend it is visible noise and a still picture must
-/// stay still. The core has no temporal resolve before CM6, so its views pass `false` until then.
+/// stay still. The core's views pass whether the frame moves their picture (`View.jitter`).
 pub const fn dither_index(frame: u32, temporal: bool) -> u32 {
     if temporal {
         frame % DITHER_PERIOD

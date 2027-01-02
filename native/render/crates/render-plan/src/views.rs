@@ -42,9 +42,13 @@
 //! - **Matrices and planes** (`view_projection`, `planes`, `view_matrix`, `projection`): `cameraView()`'s arithmetic on
 //!   the camera's `world`, `fov_y` or `ortho_size`, `near` and `far` ([`camera`]). The preview's are its camera
 //!   request's.
-//! - **`near`, `far`, `fov_y`** the camera's; **`dr_scale`** 1 and **`jitter`** 0: the dynamic-resolution controller
-//!   and the jitter (`view_request_flags::DYNAMIC_RESOLUTION`, `JITTER`, and [`ViewPlanIn::frame_times`]) are not
-//!   built yet, as the proof's rows wrote them. **`cascade_count`** 0 (the cascades' feed's).
+//! - **`near`, `far`, `fov_y`** the camera's; **`dr_scale`** 1: the dynamic-resolution controller
+//!   (`view_request_flags::DYNAMIC_RESOLUTION` and [`ViewPlanIn::frame_times`]) is not built yet.
+//!   **`cascade_count`** 0 (the cascades' feed's).
+//! - **`jitter`**: for a perspective canvas view with `view_request_flags::JITTER` (one the anti-aliasing resolves over
+//!   frames), the part of a pixel its picture is moved by this frame, in the clip space's units ([`jitter_of`]), which
+//!   `view_projection` and `projection` have in them and `planes` do not; 0 for every other. It is 0 in both parts for
+//!   no frame of a view that has one.
 //! - **`kind`** the camera request's (the preview's row: `VIEW_KIND_PREVIEW`). The writer says a render-texture
 //!   camera is `VIEW_KIND_TEXTURE`; the planner orders by `target` and `EDIT_MODE`, never by `kind`.
 //! - **`view_id`**: the core's `ViewId` for the request's `key_hash` (see [`ViewPlanner`]).
@@ -561,10 +565,12 @@ pub fn plan_views(
         near[row] = cam.near;
         far[row] = cam.far;
         fov_y[row] = cam.fov_y;
-        let row_jitter = [0.0, 0.0];
+        let moves = matches!(output, Output::Canvas(_)) && !orthographic && has(cam, view_request_flags::JITTER);
+        let row_jitter = if moves { jitter_of(settings.frame, [w, h]) } else { [0.0; 2] };
         jitter[row] = row_jitter;
-        view_projection_col[row] = matrices.view_projection;
-        let (prev_vp, prev_jit) = planner.swap_previous(id, (matrices.view_projection, row_jitter));
+        let row_view_projection = jittered(&matrices.view_projection, row_jitter);
+        view_projection_col[row] = row_view_projection;
+        let (prev_vp, prev_jit) = planner.swap_previous(id, (row_view_projection, row_jitter));
         prev_view_projection[row] = prev_vp;
         prev_jitter[row] = prev_jit;
         viewport[row] = [0.0, 0.0, row_dr_scale, row_dr_scale];
@@ -577,7 +583,7 @@ pub fn plan_views(
         exposure[row] = 0.0;
         planes[row] = matrices.planes;
         view_matrix[row] = matrices.view_matrix;
-        projection[row] = matrices.projection;
+        projection[row] = jittered(&matrices.projection, row_jitter);
         rect[row] = row_rect;
         clear[row] = with_w(row_clear);
         backdrop[row] = with_w(row_backdrop);
@@ -590,6 +596,38 @@ pub fn plan_views(
         left_out: (planned - written) as u32,
         refused,
     })
+}
+
+/// The places of a pixel the frames in turn look at, from its middle, in 1/2 and 1/3 steps (Halton's sequence of 2 and
+/// 3, from its first): eight, as Unreal's temporal anti-aliasing takes (Karis 2014, "High Quality Temporal
+/// Supersampling").
+const PLACES: u32 = 8;
+
+/// What frame `frame` moves the picture of a view of `size` pixels by, in the clip space's units (x right, y up).
+pub fn jitter_of(frame: u32, size: [f64; 2]) -> [f32; 2] {
+    let place = frame % PLACES + 1;
+    [2, 3].map(|base| {
+        let (mut left, mut step, mut sum) = (place, 1.0, -0.5);
+        while left > 0 {
+            step /= f64::from(base);
+            sum += step * f64::from(left % base);
+            left /= base;
+        }
+        (2.0 * sum / size[usize::from(base == 3)].max(1.0)) as f32
+    })
+}
+
+/// `clip`, a matrix to clip space, with what it gives moved by `by` of the clip space's units.
+fn jittered(clip: &[f32; 16], by: [f32; 2]) -> [f32; 16] {
+    let mut out = *clip;
+    if by == [0.0; 2] {
+        return out; // (to the bit: a sum would make a negative zero a positive one)
+    }
+    for column in out.chunks_exact_mut(4) {
+        column[0] += by[0] * column[3];
+        column[1] += by[1] * column[3];
+    }
+    out
 }
 
 /// The bytes `plan_views(requests_ptr, n)` reads and writes at `requests_ptr`: `n` records, then [`OUTCOME_BYTES`].

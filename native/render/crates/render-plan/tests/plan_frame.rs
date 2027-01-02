@@ -3,6 +3,7 @@
 //! export's body (`plan_block`) into a view table, and each row must hold what the vectors say, the matrices and planes
 //! to the bit. Also: the view ids the planner keeps from call to call, and what it never writes.
 
+use render_abi::tables::view_request_flags;
 use render_abi::{FrameSettings, Status, View, ViewRequest, WireRecord};
 use render_plan::views::{block_bytes, plan_block, ViewPlanner, OUTCOME_BYTES};
 
@@ -707,5 +708,82 @@ fn revision_9s_tone_columns_are_zero_in_every_row_written_for_the_host_to_fill()
             "exposure 0: the tone map reads 1"
         );
         assert_eq!(v.column(View::exposure)[2].to_bits(), 0xabab_abab);
+    }
+}
+
+/// A canvas's perspective camera that asks for it has its picture moved by part of a pixel, another each of eight frames;
+/// an orthographic one, a texture's and one that does not ask have none.
+#[test]
+fn a_view_that_asks_has_its_picture_moved_within_its_pixels() {
+    let mut planner = ViewPlanner::default();
+    let t = table(8, 0xab);
+    let camera = |key: u32, flags: u16, orthographic: bool, target: u32| {
+        let mut r = ViewRequest {
+            key_hash: key,
+            depth: key as f32,
+            target,
+            target_width: 64,
+            target_height: 32,
+            rect: [0.0, 0.0, 1.0, 1.0],
+            fov_y: 1.0,
+            ortho_size: 5.0,
+            near: 0.1,
+            far: 10.0,
+            flags,
+            projection: u8::from(orthographic),
+            ..ViewRequest::default()
+        };
+        [0, 5, 10, 15].iter().for_each(|&k| r.world[k] = 1.0);
+        (true, r)
+    };
+    let asks = view_request_flags::JITTER;
+    let requests = [camera(1, asks, false, 0), camera(2, 0, false, 0), camera(3, asks, true, 0), camera(4, asks, false, 9)];
+    let mut before = None;
+    let mut moves = Vec::new();
+    for frame in 0..16 {
+        let settings = FrameSettings { frame, ..FrameSettings::default() };
+        let mut block = requests_block(&requests);
+        assert_eq!(plan_block(&mut planner, &mut block, 4, &settings, &[], &t.views), Status::Ok);
+        let v = &t.views;
+        // SAFETY: the table's own columns, after the call that wrote them.
+        let (jitter, prev_jitter, clip, prev_clip, projection, planes) = unsafe {
+            (
+                v.column(View::jitter),
+                v.column(View::prev_jitter),
+                v.column(View::view_projection),
+                v.column(View::prev_view_projection),
+                v.column(View::projection),
+                v.column(View::planes),
+            )
+        };
+        assert_eq!(&jitter[1..4], [[0.0; 2]; 3]);
+        let by = jitter[0];
+        assert!(by[1] != 0.0 && by[0].abs() <= 1.0 / 64.0 && by[1].abs() <= 1.0 / 32.0, "{by:?}");
+        // the same camera beside it is not moved: all that is between them is the move, wherever a point is
+        for column in 0..4 {
+            for (moved, still) in [(&projection[0], &projection[1]), (&clip[0], &clip[1])] {
+                let w = still[column * 4 + 3];
+                assert!((moved[column * 4] - still[column * 4] - by[0] * w).abs() < 1e-6);
+                assert!((moved[column * 4 + 1] - still[column * 4 + 1] - by[1] * w).abs() < 1e-6);
+                assert_eq!(moved[column * 4 + 2..column * 4 + 4], still[column * 4 + 2..column * 4 + 4]);
+            }
+        }
+        assert_eq!(planes[0], planes[1], "what is listed does not depend on the move");
+        if let Some((last, last_clip)) = before {
+            assert_eq!((prev_jitter[0], prev_clip[0]), (last, last_clip));
+        }
+        before = Some((by, clip[0]));
+        moves.push(by);
+    }
+    assert_eq!(moves[..8], moves[8..]);
+    let pixels = |k: usize, side: f32| {
+        let mut all: Vec<f32> = moves[..8].iter().map(|by| by[k] * side / 2.0).collect();
+        all.sort_by(f32::total_cmp);
+        all
+    };
+    // spread over the pixel: no two nearer than a sixteenth across, or a ninth down
+    for (places, least) in [(pixels(0, 64.0), 1.0 / 16.0), (pixels(1, 32.0), 1.0 / 9.0)] {
+        assert!(places.windows(2).all(|pair| pair[1] - pair[0] > least - 1e-4), "{places:?}");
+        assert!(places.iter().sum::<f32>().abs() / 8.0 < 0.07, "{places:?}");
     }
 }

@@ -33,7 +33,7 @@ use super::super::lighting::{light_pass, LightLayer};
 use super::super::scene::{bytes_of, own_targets, room, MAX_OWN, UNIFORM_STRIDE};
 use super::super::{compute_pass, render_pass, timing_tag, CoreFrame};
 use super::screen_pass::{
-    bind_block, bind_texture, block, block_entry, blocks_bytes, draw_view, geometry_views, size_of, texels_entry,
+    bind_block, bind_texture, block, block_entry, blocks_bytes, draw_view, geometry_views, seen_before, size_of, texels_entry,
     view_of, Kept, Lens, Seen, BLOCK_WORDS, VIEW_COMMANDS,
 };
 use super::{decals, key, Kind, Run, Setup};
@@ -208,13 +208,7 @@ impl AmbientOcclusion {
                 return;
             }
             // SAFETY: read between the plan that published the table and the frame's last pass; nothing writes it.
-            let (ids, previous, shifts) = unsafe {
-                (
-                    views.column(View::view_id),
-                    views.column(View::prev_view_projection),
-                    views.column(View::origin_shift),
-                )
-            };
+            let (ids, shifts) = unsafe { (views.column(View::view_id), views.column(View::origin_shift)) };
             let lens = Lens::of(frame, seen.view);
             let kept = Kept {
                 id: ids[seen.view],
@@ -232,7 +226,7 @@ impl AmbientOcclusion {
                 work,
                 layer: layers[seen.set],
                 frame: frame.settings.frame,
-                previous: &previous[seen.view],
+                previous: &seen_before(frame, seen.view),
                 shift,
                 depth_error: self.depth_error,
             }

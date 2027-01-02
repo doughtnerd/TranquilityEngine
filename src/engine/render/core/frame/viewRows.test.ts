@@ -137,3 +137,33 @@ describe("a camera's view key", () => {
     expect((await keys(world))[2]).not.toBe(before[1]);
   });
 });
+
+describe("a camera's moved picture (temporal anti-aliasing, task D10′)", () => {
+  it("is asked for where the tier has TAA and the camera is a perspective one, another place each frame", async () => {
+    const world = World.require(), node = GameObject.create("eyes");
+    node.addBehavior(Camera, { cullingMask: 1, depth: 1 } as never);
+    node.addBehavior(Camera, { cullingMask: 2, depth: 2, projection: "orthographic" } as never);
+    surface = new CoreSurface(fakeDom(800, 450), world.settings, "runtime", { device: "null" });
+    expect(await surface.started).toBe(true);
+    const frame = (): Record<number, number[]> => {
+      surface!.sync(world);
+      surface!.render(world);
+      const masks = host!.table(PASS).layerMaskLo, { jitter } = host!.table(VIEW);
+      return Object.fromEntries([0, 1].map((row) => [masks[row]!, [jitter[2 * row]!, jitter[2 * row + 1]!]]));
+    };
+    const named = (taa: boolean): string => Graphics.tiers.find((name) => (Graphics._apply(name), (Graphics.tier.antialias === "taa") === taa))!;
+    Graphics._apply(named(false));
+    frame();
+    expect(frame()).toEqual({ 1: [0, 0], 2: [0, 0] });
+    Graphics._apply(named(true));
+    frame();
+    const places = Array.from({ length: 8 }, () => frame());
+    expect(new Set(places.map((at) => String(at[1]))).size).toBe(8);
+    for (const at of places) {
+      expect(at[2]).toEqual([0, 0]);
+      // within the pixel: a pixel is 2 parts of the side
+      expect(Math.abs(at[1]![0]!)).toBeLessThanOrEqual(1 / 800);
+      expect(Math.abs(at[1]![1]!)).toBeLessThanOrEqual(1 / 450);
+    }
+  });
+});

@@ -13,7 +13,7 @@ use super::rules::Gather;
 use super::turn::{Turn, WORDS};
 use crate::graph::GraphState;
 use crate::kernels::gi::layout::gi_view;
-use crate::passes::kinds::screen_pass::{geometry_views, times, view_of, Kept, Lens, Seen};
+use crate::passes::kinds::screen_pass::{geometry_views, seen_before, times, view_of, Kept, Lens, Seen};
 use crate::passes::scene::OwnTargets;
 use crate::FrameContext;
 
@@ -144,9 +144,7 @@ impl Views {
         self.sets = 0;
         let table = frame.scene.views();
         // SAFETY: read between the plan that published the table and the frame's last pass; nothing writes it.
-        let (ids, clips, shifts) = unsafe {
-            (table.column(View::view_id), table.column(View::prev_view_projection), table.column(View::origin_shift))
-        };
+        let (ids, shifts) = unsafe { (table.column(View::view_id), table.column(View::origin_shift)) };
         let (mut found, mut count) = ([None; VIEWS], 0);
         let sets = &mut self.sets;
         geometry_views(frame, graph, targets, |seen: Seen| {
@@ -191,7 +189,7 @@ impl Views {
                 view: if seen.set == 0 { FIRST + slot as u16 } else { view_of(seen.set) },
                 now,
                 lens,
-                previous: previous(&clips[row], shifts[row]),
+                previous: previous(&seen_before(frame, row), shifts[row]),
                 turn: held.turn.next(!goes_on),
                 coloured: held.coloured,
             });

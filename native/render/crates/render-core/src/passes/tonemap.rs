@@ -4,7 +4,8 @@
 //! exact sRGB encode, no dither. The maths and the Babylon lines it follows are in the shader,
 //! `native/render/shaders/tonemap.wgsl`; its oracle test is `render-shader/tests/tonemap_oracle.rs`.
 //!
-//! **A frame.** [`setup`] declares the read of `scene_colour` and makes `finish` at the surface's size, cleared to
+//! **A frame.** [`setup`] declares the read of `scene_colour`, or of what the anti-aliasing made of it over the frames
+//! (`passes/temporal.rs`), and makes `finish` at the surface's size, cleared to
 //! opaque black, and asks the pipeline manager for the key of each curve a shown view draws with. [`execute`] draws, in
 //! one render pass, one full-screen triangle a view that ends on a canvas (a camera, the scene view, a preview; not a
 //! render texture's or a probe's view), in the view's rectangle (`View.rect` in whole pixels, a viewport and a scissor,
@@ -114,6 +115,8 @@ pub struct TonemapState {
     /// the colour pass did not make: its view is tone-mapped from the shared scene colour), by set − 1.
     targets: OwnTargets,
     own: [PassId; MAX_OWN],
+    /// The graph's name of each set's picture, by set.
+    pictures: [&'static str; 1 + MAX_OWN],
 }
 
 impl Default for TonemapState {
@@ -131,6 +134,7 @@ impl Default for TonemapState {
             offsets: Vec::new(),
             targets: OwnTargets::default(),
             own: [PassId::NONE; MAX_OWN],
+            pictures: [names::SCENE_COLOUR; 1 + MAX_OWN],
         }
     }
 }
@@ -196,7 +200,7 @@ fn shown_rows(frame: &FrameContext) -> usize {
     u32::from(frame.settings.view_count).min(frame.scene.rows(VIEWS)) as usize
 }
 
-/// Declares what the pass reads (`scene_colour`) and writes (`finish`, made at the surface's size and cleared) this
+/// Declares what the pass reads (`picture` of each set: its `scene_colour`, or that resolved) and writes (`finish`, made at the surface's size and cleared) this
 /// frame, and asks `pipelines` for the key of each curve a shown view draws with, of the layout [`begin`] made or kept
 /// ([`Pipelines::request`]), before the manager is serviced, so the device is asked for them this frame. Allocates
 /// nothing. A frame with no surface size declares and asks nothing.
@@ -205,7 +209,9 @@ pub fn setup(
     graph: &mut GraphState,
     frame: &FrameContext,
     pipelines: &mut Pipelines,
+    picture: impl Fn(usize) -> &'static str,
 ) {
+    state.pictures = core::array::from_fn(picture);
     state.pass = PassId::NONE;
     state.own = [PassId::NONE; MAX_OWN];
     state.slots = [NO_SLOT; 4];
@@ -216,7 +222,7 @@ pub fn setup(
     let format = names::format(names::FINISH).unwrap_or(TextureFormat::Rgba8Unorm);
     state.pass = graph
         .add_pass(keys::Pass::Tonemap.name())
-        .sample(names::SCENE_COLOUR)
+        .sample(state.pictures[0])
         .create(names::FINISH, TextureDecl::surface(format))
         .colour(names::FINISH, ColorLoad::Clear(CLEAR), true)
         .id();
@@ -233,7 +239,7 @@ pub fn setup(
         state.own[k - 1] = graph
             .add_pass(keys::Pass::Tonemap.name())
             .view(view)
-            .sample(names::SCENE_COLOUR)
+            .sample(state.pictures[k])
             .create(
                 names::FINISH,
                 TextureDecl::new(format, Size::Fixed { width, height }),
@@ -437,7 +443,7 @@ fn draw_set<D: Device>(
     };
     // copied out of the graph's borrow: the attachment, the size and the scene colour's texture (the set's pass reads
     // its graph view's instance)
-    let (size, scene) = (targets.size, targets.read(names::SCENE_COLOUR));
+    let (size, scene) = (targets.size, targets.read(state.pictures[set]));
     let Some(&attachment) = targets.colour.first() else {
         return Status::Ok;
     };

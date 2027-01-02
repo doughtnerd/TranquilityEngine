@@ -44,7 +44,7 @@ use render_shader::fog::{compose, Module};
 
 pub use particles::Particle;
 
-use super::kinds::screen_pass::{bind_block, bind_texture, block_entry, view_of, Kept, Lens};
+use super::kinds::screen_pass::{bind_block, bind_texture, block_entry, seen_before, view_of, Kept, Lens};
 use super::kinds::Run;
 use super::lighting::{self, LightingState};
 use super::many_lights::{self, Air, ManyLights};
@@ -240,13 +240,7 @@ pub(super) fn plan(
     state.media.begin(frame);
     let table = frame.scene.views();
     // SAFETY: read between the plan that published the table and the frame's last pass; nothing writes it.
-    let (ids, previous, shifts) = unsafe {
-        (
-            table.column(View::view_id),
-            table.column(View::prev_view_projection),
-            table.column(View::origin_shift),
-        )
-    };
+    let (ids, shifts) = unsafe { (table.column(View::view_id), table.column(View::origin_shift)) };
     let quality = grid::quality(settings.fog_grid);
     let mut fits = [grid::Fit::default(); 1 + MAX_OWN];
     for (set, fit) in fits.iter_mut().enumerate().take(1 + targets.count()) {
@@ -283,7 +277,7 @@ pub(super) fn plan(
             fog: &fog,
             lens: &lens,
             now: &now,
-            previous: &previous[row],
+            previous: &seen_before(frame, row),
             shift,
             media: state.media.view(frame, view.view, particles, seen),
         };

@@ -115,6 +115,7 @@ mod shader_key;
 mod shadows;
 mod sky;
 mod sources;
+mod temporal;
 mod tonemap;
 mod virtual_shadows;
 
@@ -170,6 +171,7 @@ pub struct PassesState {
     colour: colour::ColourState,
     sky: sky::SkyState,
     fog: fog::FogState,
+    temporal: temporal::TemporalState,
     tonemap: tonemap::TonemapState,
     present: present::PresentState,
     /// The engine's kinds ([`kinds::BuiltIn`]): what [`execute_core_frame`] draws the frame with.
@@ -422,6 +424,7 @@ pub(crate) fn core_pipelines_with<'a, K: Kinds>(
         colour: &state.colour,
         fog: &state.fog,
         sky: &state.sky,
+        temporal: &state.temporal,
         tonemap: &state.tonemap,
         present: &state.present,
         kinds,
@@ -455,7 +458,9 @@ pub(super) fn passes_after<K: Kinds>(
                         + colour::passes_wanted(sets)
                         + sky::passes_wanted(frame, sets)
                 }
-                Pass::Tonemap => fog::passes_wanted(frame, sets) + tonemap::passes_wanted(sets),
+                Pass::Tonemap => {
+                    fog::passes_wanted(frame, sets) + temporal::passes_wanted(frame, sets) + tonemap::passes_wanted(sets)
+                }
                 Pass::Present => present::passes_wanted(),
                 _ => 0,
             };
@@ -683,7 +688,9 @@ pub fn execute_core_frame_with<D: Device, K: Kinds>(
                     },
                 );
                 fog::declare(&mut state.fog, &targets, graph, false);
-                tonemap::setup(&mut state.tonemap, graph, frame, pipelines)
+                let (temporal, views) = (&mut state.temporal, state.scene.view_draws());
+                temporal::setup(temporal, views, &targets, graph, frame, pipelines);
+                tonemap::setup(&mut state.tonemap, graph, frame, pipelines, |set| temporal.output(set))
             }
             Pass::Present => present::setup(&mut state.present, graph, frame, pipelines),
             _ => {}
@@ -733,6 +740,7 @@ pub fn execute_core_frame_with<D: Device, K: Kinds>(
         colour,
         sky,
         fog,
+        temporal,
         tonemap,
         present,
         captures,
@@ -780,7 +788,10 @@ pub fn execute_core_frame_with<D: Device, K: Kinds>(
                 },
                 Pass::Tonemap => match global_illumination::execute_keep(global_illumination, &run, &mut context) {
                     Status::Ok => match fog::execute(fog, lighting, &run, &mut context) {
-                        Status::Ok => tonemap::execute(tonemap, &run, &mut context),
+                        Status::Ok => match temporal::execute(temporal, &run, &mut context) {
+                            Status::Ok => tonemap::execute(tonemap, &run, &mut context),
+                            refused => refused,
+                        },
                         refused => refused,
                     },
                     refused => refused,
@@ -1000,7 +1011,10 @@ pub fn reserve(state: &mut PassesState, capacities: &Capacities) -> Status {
                 refused => refused,
             },
             Pass::Tonemap => match fog::reserve(&mut state.fog, capacities) {
-                Status::Ok => tonemap::reserve(&mut state.tonemap, capacities),
+                Status::Ok => match temporal::reserve(&mut state.temporal, capacities) {
+                    Status::Ok => tonemap::reserve(&mut state.tonemap, capacities),
+                    refused => refused,
+                },
                 refused => refused,
             },
             Pass::Present => present::reserve(&mut state.present, capacities),
@@ -1277,8 +1291,8 @@ mod tests {
             &mut Pipelines,
             fn(&mut GraphState),
         ) = colour::setup;
-        let _: fn(&mut tonemap::TonemapState, &mut GraphState, &FrameContext, &mut Pipelines) =
-            tonemap::setup;
+        type Picture = fn(usize) -> &'static str;
+        let _: fn(&mut tonemap::TonemapState, &mut GraphState, &FrameContext, &mut Pipelines, Picture) = tonemap::setup;
         let _: fn(&mut present::PresentState, &mut GraphState, &FrameContext, &mut Pipelines) =
             present::setup;
         // the shadow passes plan their rows through the frame's kinds (seam S0c)
