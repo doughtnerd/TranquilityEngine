@@ -212,6 +212,14 @@ impl Filter {
             for near in 0..144 {
                 kernel.call("mlLoadNear", &[corner[0], corner[1], near]);
             }
+            let first = [x, y].map(|at| (at / 8 * 8) as u32);
+            let (nearest, farthest) = if x / 8 == POST / 8 { (4.0f32, 5.0f32) } else { (5.0, 5.0) };
+            let ball = kernel.call("mlGroupBall", &[first[0], first[1], nearest.to_bits(), farthest.to_bits()]);
+            let ball: Vec<u32> = ball.into_iter().map(word).collect();
+            kernel.bind("changesNear", vec![0; 2 * CAME / 32]);
+            for i in 0..(changed.gone.len() + changed.came.len()) as u32 {
+                kernel.call("mlMarkChange", &[&[i], &ball[..]].concat());
+            }
             kernel.call("temporalAt", &[x as u32, y as u32, corner[0], corner[1]]);
             let words = |name: &str, n: usize| kernel.held(name)[i * n..][..n].iter().map(|&v| word(v)).collect::<Vec<_>>();
             (i, (words("historyOut", 4), words("geometryOut", 2)))
@@ -240,6 +248,34 @@ fn a_dispatch_covers_every_pixel_once_in_tiles() {
         }
         assert_eq!(seen, vec![1; width * height], "{width} by {height}");
     }
+}
+
+/// A light that went or came is looked at by the groups of pixels it reaches, and by no other.
+#[test]
+fn a_group_looks_at_the_changed_lights_that_reach_it() {
+    let mut kernel = Evaluator::new(&text_of("DENOISE_MEDIUM_TEMPORAL").replace("atomicAdd(&counters.historyResets, 1u);", ""));
+    // (the wall is 5 m deep, a light's range 50): in reach, just out of it, in reach past the rows of those that went
+    let changed = Changed {
+        gone: vec![([0.0, 0.0, -44.0], 1.0), ([0.0, 0.0, -56.0], 1.0)],
+        came: vec![([0.0, 0.0, -56.0], 1.0), ([3.0, 2.0, 0.0], 1.0)],
+        casting: false,
+    };
+    kernel.bind("params", params(1, false, ALONE, &changed));
+    kernel.bind("changes", changed.rows());
+    kernel.bind("changesNear", vec![0; 2 * CAME / 32]);
+    let ball: Vec<u32> = kernel.call("mlGroupBall", &[8, 0, 4f32.to_bits(), 5f32.to_bits()]).into_iter().map(word).collect();
+    let [x, y, z, radius] = [0, 1, 2, 3].map(|at| f32::from_bits(ball[at]));
+    for (column, row) in (8..16).flat_map(|column| (0..8).map(move |row| (column, row))) {
+        let [u, v] = [(column as f32 + 0.5) / WIDTH as f32, (row as f32 + 0.5) / HEIGHT as f32].map(|at| at * 2.0 - 1.0);
+        for depth in [4.0, 4.5, 5.0] {
+            let off = [u * depth - x, v * depth - y, depth - z].map(|v| v * v).iter().sum::<f32>().sqrt();
+            assert!(off < radius && radius < 4.0, "{off} m off the middle of a ball of {radius}");
+        }
+    }
+    for i in 0..4 {
+        kernel.call("mlMarkChange", &[&[i], &ball[..]].concat());
+    }
+    assert_eq!(word(kernel.held("changesNear")[0]), 0b1001);
 }
 
 /// Pixels of open wall, of the wall on both sides of the post, and of the post.

@@ -282,7 +282,7 @@ impl Evaluator {
         out
     }
 
-    /// What the variable `name` holds after the calls so far: an array of scalars, or of vectors with no gap, by its
+    /// What the variable `name` holds after the calls so far: an array of scalars, of atomics, or of vectors with no gap, by its
     /// scalars; of structs, by its words.
     pub fn held(&self, name: &str) -> Vec<Literal> {
         let variable = self.variable(name);
@@ -290,7 +290,7 @@ impl Evaluator {
             panic!("{name} is no array");
         };
         let scalar = match self.module.types[base].inner {
-            TypeInner::Scalar(scalar) | TypeInner::Vector { scalar, .. } => scalar,
+            TypeInner::Scalar(scalar) | TypeInner::Atomic(scalar) | TypeInner::Vector { scalar, .. } => scalar,
             TypeInner::Struct { .. } => Scalar::U32,
             ref other => panic!("{name}: elements of {other:?}"),
         };

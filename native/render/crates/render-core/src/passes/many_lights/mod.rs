@@ -265,7 +265,12 @@ impl ManyLights {
             return;
         }
         let light = |view: &Lit, kernel: usize| {
-            tiled(if kernel == 0 { grids(view).samples } else { view.size() })
+            let [width, height] = view.size();
+            match kernel {
+                0 => tiled(grids(view).samples),
+                1 => items(width * height),
+                _ => tiled([width, height]),
+            }
         };
         let Some(rays) = self.rays(tier, &creates, setup, light) else { return };
         let mut plan = Plan { tier, creates, rays, volume: false };

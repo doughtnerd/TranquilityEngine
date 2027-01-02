@@ -367,11 +367,49 @@ struct MlChange {
   unsureSpecular: vec3f,
 }
 
+// Which of the lights that went, then of those that came, reach any surface a group's pixels show: a bit each.
+var<workgroup> changesNear: array<atomic<u32>, ${(2 * MAX_CHANGES) / 32}>;
+// The group's farthest depth, and how far its nearest is under ML_FARTHEST, as their bits (which are in the floats' order).
+var<workgroup> groupFarthest: atomic<u32>;
+var<workgroup> groupNearest: atomic<u32>;
+
+/** The row of change \`i\`: of those that went, then of those that came. */
+fn mlChangeRow(i: u32) -> u32 {
+  return select(i, i - params.gone + ${MAX_CHANGES}u, i >= params.gone);
+}
+
+/** A ball (its middle, its radius) about the surfaces the 8 × 8 pixels from \`first\` show, \`nearest\` to \`farthest\` metres deep. */
+fn mlGroupBall(first: vec2u, nearest: f32, farthest: f32) -> vec4f {
+  var corners: array<vec3f, 8>;
+  var middle = vec3f(0.0);
+  for (var k = 0u; k < 8u; k = k + 1u) {
+    let px = vec2f(first) + vec2f(f32(k & 1u), f32((k >> 1u) & 1u)) * 7.0;
+    corners[k] = mlPixelPosition(px, params.jitter, select(nearest, farthest, k >= 4u), params.size, params.projectX, params.projectY);
+    middle = middle + corners[k] * 0.125;
+  }
+  var radius = 0.0;
+  for (var k = 0u; k < 8u; k = k + 1u) {
+    radius = max(radius, distance(middle, corners[k]));
+  }
+  return vec4f(middle, radius * 1.001 + 0.01);
+}
+
+/** Marks change \`i\` where its light reaches into \`ball\`. */
+fn mlMarkChange(i: u32, ball: vec4f) {
+  let light = changes[mlChangeRow(i)];
+  if (distance(mlLightPosition(light), ball.xyz) < light.range + ball.w) {
+    atomicOr(&changesNear[i / 32u], 1u << (i % 32u));
+  }
+}
+
 fn changeAt(s: MlSurface, env: vec3f) -> MlChange {
   var c = MlChange(vec3f(0.0), vec3f(0.0), vec3f(0.0), vec3f(0.0));
-  for (var i = 0u; i < params.gone + params.came; i = i + 1u) {
+  let count = params.gone + params.came;
+  for (var word = 0u; word * 32u < count; word = word + 1u) {
+   for (var left = atomicLoad(&changesNear[word]); left != 0u; left = left & (left - 1u)) {
+    let i = word * 32u + firstTrailingBit(left);
     let came = i >= params.gone;
-    let light = changes[select(i, i - params.gone + ${MAX_CHANGES}u, came)];
+    let light = changes[mlChangeRow(i)];
     if (!mlShadable(light)) {
       continue;
     }
@@ -404,6 +442,7 @@ fn changeAt(s: MlSurface, env: vec3f) -> MlChange {
       c.sureDiffuse = c.sureDiffuse + d * way;
       c.sureSpecular = c.sureSpecular + sp * way;
     }
+   }
   }
   return c;
 }
@@ -564,8 +603,27 @@ fn temporal(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) 
   for (var k = lid; k < 144u; k = k + ${WORKGROUP}u) {
     mlLoadNear(corner, k);
   }
+  let inside = px.x < w && px.y < u32(params.size.y);
+  let changed = params.gone + params.came;
+  if (changed > 0u) {
+    if (inside) {
+      let d = textureLoad(depthTex, vec2i(px) + params.origin, 0).r;
+      if (!mlIsSky(d, params.far)) {
+        atomicMax(&groupFarthest, bitcast<u32>(d));
+        atomicMax(&groupNearest, bitcast<u32>(max(ML_FARTHEST - d, 0.0)));
+      }
+    }
+    workgroupBarrier();
+    let farthest = bitcast<f32>(atomicLoad(&groupFarthest));
+    if (farthest > 0.0) {
+      let ball = mlGroupBall(mlTiled(item - lid, w), ML_FARTHEST - bitcast<f32>(atomicLoad(&groupNearest)), farthest);
+      for (var i = lid; i < changed; i = i + ${WORKGROUP}u) {
+        mlMarkChange(i, ball);
+      }
+    }
+  }
   workgroupBarrier();
-  if (px.x < w && px.y < u32(params.size.y)) {
+  if (inside) {
     temporalAt(px, corner);
   }
 }
