@@ -3019,3 +3019,8 @@ their own entries above.
   `takeAnswers`) with a few hundred bytes in the full checks of K134's third part. In the code before that change it failed in two of three runs on
   the busy machine; with it, in one of four and in the full run. So it is not that change's. It and `LightWriter.test.ts` measure
   allocation by sampling, which wants a look of its own.
+- **K134 is fixed, by the owner's eye (2027-01-02).** At `a3c4c7fa9`, `many-lights` with the new fog, from pictures and a clip: "The fog looks much
+  better and I don't notice any obvious lighting artifacts". Over 48 frames 68,019 pixels move by more than one level with the fog and 53,708
+  without it: what is left is nearly all the surfaces' own grain, which the core's TAA (D10′) is to take. The room ran at 56 frames a
+  second while it was watched, where it had run at 60 before: the fog's price is one of the speed runs' questions. The full checks at
+  that commit: 2,618 Rust tests, 1,412 modules and the 84 kernels through Chromium's compiler, and everything else but the allocation test above.
