@@ -8,6 +8,10 @@
 //! view of it that is not moved is copied. The tone map then reads [`RESOLVED`] of the set in place of its scene colour
 //! ([`TemporalState::output`]). A set is resolved once the pipelines are ready; until then its picture is the frame's own.
 //!
+//! **A picture drawn smaller** (`View.dr_scale`, 0821 row 48) is made the surface's size here: the picture's pixels fall
+//! between those shown, in other places each frame, and each pixel shown counts what fell near it. What is kept has the
+//! size shown, as Unreal's has on its High setting (`r.TSR.History.ScreenPercentage` 100).
+//!
 //! **What is kept** is the picture itself, in the light's own units whatever the exposure, and beside it the depth and how
 //! many frames are in the mean. A view goes on from the frame before's unless it is new, its rectangle is another, or its
 //! camera jumped (`screen_pass::Kept`); a lens that zooms does not begin again, for where a point was is known.
@@ -27,14 +31,15 @@ use render_device::{
 use render_shader::temporal::{COPY, GROUP, RESOLVE, SOURCE, VIEW_BYTES};
 
 use super::kinds::screen_pass::{
-    bind_block, bind_texture, block, block_entry, blocks_bytes, move_picture, seen_before, size_of, view_of, Kept, Lens,
+    bind_block, bind_texture, block, block_entry, blocks_bytes, move_picture, seen_before, view_of, Kept, Lens,
     BLOCK_WORDS,
 };
 use super::kinds::Run;
+use super::rect::view_pixels;
 use super::scene::{bytes_of, fill, room, OwnTargets, ViewDraws, MAX_OWN, UNIFORM_STRIDE};
 use super::{compute_pass, timing_tag, CoreFrame};
 use crate::gpu::{BindEntry, Label};
-use crate::graph::{names, BufferDecl, GraphState, PassId, PassKind, PassWork, TextureDecl};
+use crate::graph::{names, BufferDecl, GraphState, PassId, PassKind, PassWork, Size, TextureDecl};
 use crate::pipeline::keys::{self, Pass};
 use crate::pipeline::{KeyState, Pipelines, NO_SLOT};
 use crate::FrameContext;
@@ -67,6 +72,7 @@ const GENERATIONS: u32 = 1 << (keys::LOCAL_BITS - 1);
 /// A view in a target set that is resolved.
 #[derive(Clone, Copy, Debug)]
 struct Seen {
+    /// Its rectangle is that it is shown in.
     now: Kept,
     /// Whether its picture is moved, and whether the frame before's is its own.
     moves: bool,
@@ -172,9 +178,10 @@ pub(super) fn setup(
     }
     let table = frame.scene.views();
     // SAFETY: as in [`is_asked`].
-    let (ids, jitters, exposures, shifts) = unsafe {
+    let (ids, rects, jitters, exposures, shifts) = unsafe {
         (
             table.column(View::view_id),
+            table.column(View::rect),
             table.column(View::jitter),
             table.column(View::exposure),
             table.column(View::origin_shift),
@@ -198,20 +205,18 @@ pub(super) fn setup(
     let ready = ready(state.slots[0]) && (!copies || ready(state.slots[1]));
     for view in views.iter().filter(of_moved).take(state.views.capacity()) {
         let (set, row) = (targets.of(view.view), view.view as usize);
-        let rect = match set {
-            0 => view.rect,
-            own => {
-                let [width, height] = targets.size(own);
-                [0, 0, width, height]
-            }
+        let whole = |[width, height]: [u32; 2]| [0, 0, width, height];
+        let (rect, shown) = match set {
+            0 => (view.rect, view_pixels(rects[row], graph.surface_size()).unwrap_or([0; 4])),
+            own => (whole(targets.size(own)), whole(targets.shown(own))),
         };
         let lens = Lens::of(frame, row);
-        let now = Kept { id: ids[row], set, rect, eye: lens.eye(), projection: lens.projection };
+        let now = Kept { id: ids[row], set, rect: shown, eye: lens.eye(), projection: lens.projection };
         let goes_on = state.before.iter().any(|before| {
             before.goes_on(&Kept { projection: before.projection, ..now }, shifts[row])
         });
         let exposure = Some(exposures[row]).filter(|e| e.is_finite() && *e > 0.0).unwrap_or(1.0);
-        block(&mut state.blocks, &words(&lens, rect, &seen_before(frame, row), shifts[row], jitters[row], exposure));
+        block(&mut state.blocks, &words(&lens, [rect, shown], &seen_before(frame, row), shifts[row], jitters[row], exposure));
         state.views.push(Seen { now, moves: jitters[row] != [0.0; 2], goes_on });
     }
     if state.views.is_empty() || !ready {
@@ -222,7 +227,13 @@ pub(super) fn setup(
     upload.kind(PassKind::Taa).create_buffer(VIEWS, blocks).upload(VIEWS);
     state.upload = upload.id();
     for set in (0..=MAX_OWN).filter(|&set| moved[set]) {
-        let size = size_of(targets, set);
+        let size = match set {
+            0 => Size::Surface,
+            own => {
+                let [width, height] = targets.shown(own);
+                Size::Fixed { width, height }
+            }
+        };
         let mut pass = graph.add_pass(Pass::Temporal.name());
         pass.view(view_of(set)).kind(PassKind::Taa).work(PassWork::Compute);
         pass.create(RESOLVED, TextureDecl::new(PICTURE, size).history());
@@ -234,10 +245,10 @@ pub(super) fn setup(
 }
 
 /// A view's block (`View` of `shaders/temporal/resolve.wgsl`), but for whether the frame before's is its own and the turn.
-/// `previous`: [`seen_before`]'s; `jitter`: what this frame's picture is moved by.
+/// `rects`: where its picture was drawn, and where it is shown; `previous`: [`seen_before`]'s; `jitter`: what this frame's picture is moved by.
 fn words(
     lens: &Lens,
-    rect: [u32; 4],
+    [rect, shown]: [[u32; 4]; 2],
     previous: &[f32; 16],
     shift: [f32; 4],
     jitter: [f32; 2],
@@ -250,11 +261,11 @@ fn words(
     move_picture(&mut still.projection, jitter.map(|by| -by));
     let mut away = to_previous;
     move_picture(&mut away, jitter.map(|by| -by));
-    let [across, down, left, top] = still.place(rect);
+    let [across, down, left, top] = still.place(shown);
     let clip = |x: f32, y: f32, z: f32| [0, 1, 3].map(|row| away[row] * x + away[4 + row] * y + away[8 + row] * z);
     let sides = [rect[2], rect[3]].map(|side| side as f32);
     let mut out = [0; WORDS];
-    let parts: [&[f32]; 10] = [
+    let parts: [&[f32]; 12] = [
         &rect.map(|pixels| pixels as f32),
         &[0.5 * jitter[0] * sides[0], -0.5 * jitter[1] * sides[1], exposure, 0.0],
         &lens.place(rect),
@@ -265,6 +276,8 @@ fn words(
         &[0.0],
         &clip(left, top, 1.0),
         &[lens.far * NOTHING],
+        &[0.0; 4],
+        &shown.map(|pixels| pixels as f32),
     ];
     for (out, value) in out.iter_mut().zip(parts.into_iter().flatten()) {
         *out = value.to_bits();
@@ -337,7 +350,7 @@ fn attach<D: Device>(state: &mut TemporalState, device: &mut D) -> DeviceResult<
         entries: &[
             block_entry(shader_stage::COMPUTE, WORDS),
             entry(1, BindingType::Sampler(SamplerBinding::Filtering)),
-            sampled(2, texels),
+            sampled(2, TextureSampleType::Float { filterable: true }),
             sampled(3, texels),
             sampled(4, texels),
             sampled(5, TextureSampleType::Float { filterable: true }),
@@ -498,7 +511,7 @@ mod tests {
     fn what_is_far_before_a_still_camera_is_where_it_was_however_the_picture_is_moved() {
         let jitter = [0.0011, -0.0023];
         let now = lens(0.3, [5.0, 2.0, -7.0], jitter);
-        let w = floats(words(&now, RECT, &previous(&lens(0.3, [5.0, 2.0, -7.0], [0.0; 2]), jitter), [0.0; 4], jitter, 1.0));
+        let w = floats(words(&now, [RECT; 2], &previous(&lens(0.3, [5.0, 2.0, -7.0], [0.0; 2]), jitter), [0.0; 4], jitter, 1.0));
         for pixel in [[100.5, 20.5], [420.0, 200.0], [739.5, 379.5]] {
             let was = away(&w, pixel);
             assert!((0..2).all(|k| (was[k] - pixel[k]).abs() < 2e-3), "{pixel:?}: {was:?}");
@@ -509,14 +522,31 @@ mod tests {
     }
 
     #[test]
+    fn what_is_far_is_where_it_was_among_the_pixels_shown_too() {
+        let jitter = [0.0011, -0.0023];
+        let now = lens(0.3, [5.0, 2.0, -7.0], jitter);
+        let shown = [150, 30, 960, 540];
+        let clip = previous(&lens(0.3, [5.0, 2.0, -7.0], [0.0; 2]), jitter);
+        let w = floats(words(&now, [RECT, shown], &clip, [0.0; 4], jitter, 1.0));
+        assert_eq!((&w[..4], &w[32..]), (&RECT.map(|v| v as f32)[..], &shown.map(|v| v as f32)[..]));
+        for pixel in [[150.5, 30.5], [630.0, 300.0], [1109.5, 569.5]] {
+            let [x, y, z] = [0, 1, 2].map(|k| w[16 + k] * pixel[0] + w[20 + k] * pixel[1] + w[24 + k]);
+            let was = [w[32] + (0.5 + 0.5 * x / z) * w[34], w[33] + (0.5 - 0.5 * y / z) * w[35]];
+            assert!((0..2).all(|k| (was[k] - pixel[k]).abs() < 3e-3), "{pixel:?}: {was:?}");
+        }
+        // the move is in the pixels drawn
+        assert!((w[4] - 0.352).abs() < 1e-5, "{}", w[4]);
+    }
+
+    #[test]
     fn what_is_far_goes_with_a_turn_and_stays_through_a_walk() {
         let jitter = [-0.0007, 0.001];
         let now = lens(0.0, [0.0; 3], jitter);
         // a turn of 0.01 to the left since (its z goes to x): the middle was seen a hundredth of half the width away
-        let turned = floats(words(&now, RECT, &previous(&lens(0.01, [0.0; 3], [0.0; 2]), jitter), [0.0; 4], jitter, 1.0));
+        let turned = floats(words(&now, [RECT; 2], &previous(&lens(0.01, [0.0; 3], [0.0; 2]), jitter), [0.0; 4], jitter, 1.0));
         let was = away(&turned, [420.0, 200.0]);
         assert!(((was[0] - 420.0).abs() - 3.2).abs() < 0.01 && (was[1] - 200.0).abs() < 1e-3, "{was:?}");
-        let walked = floats(words(&now, RECT, &previous(&lens(0.0, [3.0, 0.0, -2.0], [0.0; 2]), jitter), [0.0; 4], jitter, 1.0));
+        let walked = floats(words(&now, [RECT; 2], &previous(&lens(0.0, [3.0, 0.0, -2.0], [0.0; 2]), jitter), [0.0; 4], jitter, 1.0));
         let was = away(&walked, [300.0, 90.0]);
         assert!((was[0] - 300.0).abs() < 2e-3 && (was[1] - 90.0).abs() < 2e-3, "{was:?}");
         // and a point ten metres ahead of an eye that was two metres behind was twelve deep

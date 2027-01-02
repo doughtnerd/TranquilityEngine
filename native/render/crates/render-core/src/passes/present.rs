@@ -494,7 +494,7 @@ pub fn setup(
     state.slot = pipelines.request(key, NO_SLOT);
     // the rule (`scene::own_sets`): each own set's finish the tone map made is read too, and composed over the views
     // before it in camera order
-    let targets = own_targets(frame, graph.surface_size());
+    let targets = own_targets(frame, graph);
     state.targets = targets;
     let views = frame.scene.views();
     let rows = (frame.scene.rows(View::DESC.id) as usize)

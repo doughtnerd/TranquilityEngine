@@ -346,13 +346,13 @@ pub fn setup(
     let shared = scene.layouts();
     state.layouts = shared;
     state.kind_groups = scene.kind_groups();
-    let size = graph.surface_size();
+    let size = graph.internal_size();
     if size.contains(&0) {
         state.targets = OwnTargets::default();
         return;
     }
     // the rule (`scene::own_sets`): the views over an earlier view draw into targets of their own
-    let targets = own_targets(frame, size);
+    let targets = own_targets(frame, graph);
     state.targets = targets;
 
     // each view's fill in its row
@@ -473,7 +473,7 @@ pub fn setup(
     let mut pass = graph.add_pass(keys::Pass::Colour.name());
     // (after every pass of the screen's light, whichever of them was declared last)
     pass.kind(PassKind::Render)
-        .create(names::SCENE_COLOUR, TextureDecl::surface(format))
+        .create(names::SCENE_COLOUR, TextureDecl::new(format, Size::Internal))
         .colour(names::SCENE_COLOUR, ColorLoad::Clear(state.clear), true);
     // the geometry pass's depth, tested equal and not written (stored for the passes after); reading it also keeps
     // the geometry pass from being culled from a frame that presents

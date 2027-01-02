@@ -28,12 +28,12 @@
 // Written by the pass from the key (`tonemap.rs`, `module_text`): 0 none, 1 ACES, 2 AgX, 3 Khronos PBR Neutral.
 const TONE_CURVE: u32 = 0u;
 
-// The finish pass's uniform values. `exposure`: what linear colour is multiplied by before the curve.
+// The finish pass's uniform values. `exposure`: what linear colour is multiplied by before the curve. `scale`: the scene
+// colour's size over the finish's, 1 but for the few frames before the anti-aliasing that makes them alike can run.
 struct ToneValues {
     exposure: f32,
     pad0: f32,
-    pad1: f32,
-    pad2: f32,
+    scale: vec2f,
 }
 
 @group(0) @binding(0) var scene_colour: texture_2d<f32>;
@@ -120,10 +120,10 @@ fn vs_fullscreen(@builtin(vertex_index) index: u32) -> @builtin(position) vec4f 
 }
 
 // `finishShader.ts:201-220` with post otherwise off: the scene colour's texel at this pixel (the finish is the scene
-// colour's size, so a load is Babylon's sample at the texel's centre), exposed, the curve, the encode; alpha kept.
+// colour's size but as `ToneValues.scale` says, so a load is Babylon's sample at the texel's centre), exposed, the curve, the encode; alpha kept.
 @fragment
 fn fs_tonemap(@builtin(position) at: vec4f) -> @location(0) vec4f {
-    let source = textureLoad(scene_colour, vec2i(at.xy), 0);
+    let source = textureLoad(scene_colour, vec2i(at.xy * values.scale), 0);
     let c = exposed(source.rgb, values.exposure);
     var mapped = curve_none(c);
     switch TONE_CURVE {

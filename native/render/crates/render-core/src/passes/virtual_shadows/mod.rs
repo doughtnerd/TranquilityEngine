@@ -247,7 +247,7 @@ impl VirtualShadows {
     /// The first views the geometry pass draws, and the graph view and the size each marks with.
     fn see(&mut self, setup: &Setup<'_>, repeats: &mut [Repeat; PARAM_SLOTS]) {
         let (frame, graph) = (setup.frame, &*setup.graph);
-        let targets = own_targets(frame, graph.surface_size());
+        let targets = own_targets(frame, graph);
         self.views.clear();
         marked_views(frame, graph, &targets, |place, seen| {
             let [_, _, width, height] = seen.rect;
@@ -278,7 +278,7 @@ impl VirtualShadows {
                 rect: seen.rect,
                 targets: match size_of(&targets, seen.set) {
                     Size::Fixed { width, height } => [width, height],
-                    _ => graph.surface_size(),
+                    _ => graph.internal_size(),
                 },
                 height: height as f32 / scale,
                 froxels: froxels::of(&frame.settings, &lens, [width, height]),

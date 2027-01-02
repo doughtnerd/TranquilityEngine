@@ -477,6 +477,10 @@ const request = (mode: UpscaleMode, dynamic: boolean): UpscaleRequest => REQUEST
 export function resolveUpscale(effects: PostEffects | null, tier: QualityTier, override: UpscaleMode | null, camera: UpscaleCamera): UpscaleRequest | null {
   if (effects?.antialias !== "taa" || camera.composited) return null;
   if (camera.sceneView || camera.renderTexture) return request("nativeAA", false);
-  const mode = override !== null && UPSCALE_MODES.includes(override) ? override : UPSCALE_MODES.includes(tier.upscaling) ? tier.upscaling : "nativeAA";
-  return request(mode, !!tier.dynamicResolution);
+  return request(upscaleModeOf(tier, override), !!tier.dynamicResolution);
+}
+
+/** The upscaling a tier draws with: the player's choice (`override`) where there is one, else the tier's own. */
+export function upscaleModeOf(tier: QualityTier, override: UpscaleMode | null): UpscaleMode {
+  return override !== null && UPSCALE_MODES.includes(override) ? override : UPSCALE_MODES.includes(tier.upscaling) ? tier.upscaling : "nativeAA";
 }

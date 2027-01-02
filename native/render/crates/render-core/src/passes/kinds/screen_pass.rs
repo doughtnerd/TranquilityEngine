@@ -36,10 +36,10 @@ pub fn view_of(set: usize) -> u16 {
     }
 }
 
-/// The size of target set `set`'s textures.
+/// The size target set `set` is drawn at.
 pub fn size_of(targets: &OwnTargets, set: usize) -> Size {
     if set == 0 {
-        Size::Surface
+        Size::Internal
     } else {
         let [width, height] = targets.size(set);
         Size::Fixed { width, height }
@@ -48,7 +48,7 @@ pub fn size_of(targets: &OwnTargets, set: usize) -> Size {
 
 /// Gives `each` the views the geometry pass draws into targets it made in `graph`, in its order.
 pub fn geometry_views(frame: &FrameContext, graph: &GraphState, targets: &OwnTargets, mut each: impl FnMut(Seen)) {
-    let size = graph.surface_size();
+    let size = graph.internal_size();
     if size.contains(&0) || frame.scene.rows(PassRow::DESC.id) == 0 {
         return;
     }

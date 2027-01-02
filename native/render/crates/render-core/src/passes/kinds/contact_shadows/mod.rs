@@ -242,7 +242,7 @@ impl Kind for ContactShadows {
         if before != Self::BEFORE || !asked(frame) {
             return 0;
         }
-        2 + own_targets(frame, graph.surface_size()).count()
+        2 + own_targets(frame, graph).count()
     }
 
     fn setup(&mut self, before: Pass, setup: &mut Setup<'_>) {
@@ -254,7 +254,7 @@ impl Kind for ContactShadows {
         if !asked(setup.frame) {
             return;
         }
-        let targets = own_targets(setup.frame, setup.graph.surface_size());
+        let targets = own_targets(setup.frame, setup.graph);
         let (views, blocks) = (&mut self.views, &mut self.blocks);
         views.clear();
         blocks.clear();

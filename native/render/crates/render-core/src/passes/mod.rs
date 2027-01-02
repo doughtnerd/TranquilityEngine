@@ -120,7 +120,7 @@ mod tonemap;
 mod virtual_shadows;
 
 use alloc::boxed::Box;
-use render_abi::Status;
+use render_abi::{Status, View};
 use render_device::{
     ComputeCommand, ComputePassDesc, Device, DeviceError, DeviceResult, EncoderId, PassCommand,
     RenderPassDesc,
@@ -443,7 +443,7 @@ pub(super) fn passes_after<K: Kinds>(
     graph: &GraphState,
     frame: &FrameContext,
 ) -> usize {
-    let sets = scene::own_targets(frame, graph.surface_size()).count();
+    let sets = scene::own_targets(frame, graph).count();
     let mut total = lighting::captures_wanted(frame);
     let mut later = false;
     for pass in CORE_FRAME {
@@ -468,6 +468,17 @@ pub(super) fn passes_after<K: Kinds>(
         later |= pass == after;
     }
     total
+}
+
+/// The share of the surface's size each way the frame's cameras are drawn at (`View.dr_scale`, one for the whole canvas:
+/// `render_plan::views`), 1 in a frame with none.
+fn drawn_scale(frame: &FrameContext) -> f32 {
+    let views = frame.scene.views();
+    let rows = usize::from(frame.settings.view_count).min(frame.scene.rows(View::DESC.id) as usize);
+    // SAFETY: inside `execute_frame`, after the plan that published the view table and before the next `frame_begin`.
+    let (kinds, scales) = unsafe { (views.column(View::kind), views.column(View::dr_scale)) };
+    let canvas = kinds.iter().zip(scales).take(rows).find(|(kind, _)| scene::CANVAS_KINDS.contains(kind));
+    canvas.map_or(1.0, |(_, &scale)| scale)
 }
 
 /// The core frame's passes for one frame (class A2; seam T14), on `device`, after `plan`: the mesh geometry told which
@@ -545,6 +556,9 @@ pub fn execute_core_frame_with<D: Device, K: Kinds>(
     // D23: the frame's present surface and the present pass's layout on this device, and the graph's surface size
     // from that surface, before any pass declares.
     present::begin(&mut state.present, graph, device, surface);
+    // and the size the cameras' pictures are drawn at, which the anti-aliasing makes the surface's again
+    let [width, height] = rect::drawn_size(graph.surface_size(), drawn_scale(frame));
+    graph.set_internal_size(width, height);
     tonemap::begin(&mut state.tonemap, graph, gpu, device);
     graph::begin(graph, frame);
     captures::declare(&state.captures, graph);
@@ -587,7 +601,7 @@ pub fn execute_core_frame_with<D: Device, K: Kinds>(
             Pass::Colour => {
                 // the lights, before the first pass that draws with them: the shadow passes filled their receivers in
                 // their own setups (they are earlier in `CORE_FRAME`), so the lights' maps are this frame's
-                let targets = scene::own_targets(frame, graph.surface_size());
+                let targets = scene::own_targets(frame, graph);
                 // the fog is worked out before them, for a view's row says where its froxels are, and made after, for
                 // they light it (its particles: none yet, their systems' feed is a later milestone's)
                 froxels::plan(
@@ -674,7 +688,7 @@ pub fn execute_core_frame_with<D: Device, K: Kinds>(
             }
             Pass::Tonemap => {
                 // over what every pass before it lit, the reflections included (ruling R165)
-                let targets = scene::own_targets(frame, graph.surface_size());
+                let targets = scene::own_targets(frame, graph);
                 // (the fog is between the eye and a surface, not on it)
                 global_illumination::setup_keep(
                     &mut state.global_illumination,
@@ -698,7 +712,7 @@ pub fn execute_core_frame_with<D: Device, K: Kinds>(
         *span = graph.since(mark);
     }
     // of no module's span: the dispatcher copies it (`Who::Copy`)
-    captures::declare_face(&mut state.captures, &scene::own_targets(frame, graph.surface_size()), graph);
+    captures::declare_face(&mut state.captures, &scene::own_targets(frame, graph), graph);
     let status = graph::compile(graph, frame, gpu, device);
     // the layouts the scene passes' new keys are described with; a refused one's pipelines fail and are counted
     scene::make_layouts(&mut state.scene, device);

@@ -165,14 +165,17 @@ fn curve_of(value: u8) -> usize {
 
 /// A view's uniform values (`ToneValues`): the exposure, the view's `exposure` when it is finite and above zero, else
 /// 1 (a row the host left: Babylon's exposure with no PostProcessing component).
-fn tone_values(exposure: f32) -> [u8; VALUES_BYTES as usize] {
+/// `scale`: the picture's size over the finish's.
+fn tone_values(exposure: f32, scale: [f32; 2]) -> [u8; VALUES_BYTES as usize] {
     let exposure = if exposure.is_finite() && exposure > 0.0 {
         exposure
     } else {
         1.0
     };
     let mut bytes = [0; VALUES_BYTES as usize];
-    bytes[..4].copy_from_slice(&exposure.to_le_bytes());
+    for (word, value) in bytes.chunks_exact_mut(4).zip([exposure, 0.0, scale[0], scale[1]]) {
+        word.copy_from_slice(&value.to_le_bytes());
+    }
     bytes
 }
 
@@ -228,14 +231,14 @@ pub fn setup(
         .id();
     // the rule (`scene::own_sets`): each own set the colour pass drew is tone-mapped into a finish of its own, in the
     // set's graph view (V1b): its scene colour and finish are that view's instances
-    let targets = own_targets(frame, graph.surface_size());
+    let targets = own_targets(frame, graph);
     state.targets = targets;
     for k in 1..=targets.count() {
         let view = OwnTargets::view(k);
         if !graph.created_in(names::SCENE_COLOUR, view) || targets.is_face(k) {
             continue;
         }
-        let [width, height] = targets.size(k);
+        let [width, height] = targets.shown(k);
         state.own[k - 1] = graph
             .add_pass(keys::Pass::Tonemap.name())
             .view(view)
@@ -444,6 +447,14 @@ fn draw_set<D: Device>(
     // copied out of the graph's borrow: the attachment, the size and the scene colour's texture (the set's pass reads
     // its graph view's instance)
     let (size, scene) = (targets.size, targets.read(state.pictures[set]));
+    // (a picture that is not put together over the frames yet, its pipelines still being made, has the size it was drawn
+    // at)
+    let scale = if state.pictures[set] == names::SCENE_COLOUR {
+        let drawn = if set == 0 { frame.graph.internal_size() } else { state.targets.size(set) };
+        [0, 1].map(|axis| drawn[axis] as f32 / size[axis].max(1) as f32)
+    } else {
+        [1.0; 2]
+    };
     let Some(&attachment) = targets.colour.first() else {
         return Status::Ok;
     };
@@ -529,7 +540,7 @@ fn draw_set<D: Device>(
         let offset = VALUES_STRIDE * row as u64;
         if frame
             .device
-            .buffer_write(values.id, offset, &tone_values(exposures[row]))
+            .buffer_write(values.id, offset, &tone_values(exposures[row], scale))
             .is_err()
         {
             return Status::Device;
@@ -654,7 +665,7 @@ mod tests {
     use super::{curve_of, tone_values};
 
     fn exposure(value: f32) -> f32 {
-        f32::from_le_bytes(tone_values(value)[..4].try_into().unwrap())
+        f32::from_le_bytes(tone_values(value, [1.0; 2])[..4].try_into().unwrap())
     }
 
     #[test]

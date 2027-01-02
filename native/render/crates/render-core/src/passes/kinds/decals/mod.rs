@@ -792,7 +792,7 @@ impl Kind for Decals {
         if before != Self::BEFORE || !plan::any(frame) {
             return 0;
         }
-        let sets = super::super::scene::own_targets(frame, graph.surface_size()).count();
+        let sets = super::super::scene::own_targets(frame, graph).count();
         1 + 3 * (1 + sets)
     }
 
@@ -802,7 +802,7 @@ impl Kind for Decals {
         }
         self.upload = PassId::NONE;
         self.sets = [NO_PASSES; 1 + MAX_OWN];
-        let targets = self.plan.build(setup.frame, setup.graph.surface_size());
+        let targets = self.plan.build(setup.frame, setup.graph);
         if self.plan.shown.is_empty() {
             return;
         }
@@ -830,7 +830,7 @@ impl Kind for Decals {
             // the geometry pass draws the set (its views are the plan's), so its targets are there
             if self.plan.shows_in(set) {
                 let size = if set == 0 {
-                    Size::Surface
+                    Size::Internal
                 } else {
                     let [width, height] = targets.size(set);
                     Size::Fixed { width, height }

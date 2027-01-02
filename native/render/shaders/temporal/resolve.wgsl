@@ -12,6 +12,10 @@
 //   - Where it nearly leaves that box this frame's share is small: a line thinner than a pixel is there in one frame and
 //     not in the next, and would flicker. (It is steady then, and fainter than it should be: one thinner than about three
 //     quarters of a pixel that runs along the pixels all but goes, as in every anti-aliasing that is held to such a box.)
+//   - A picture drawn smaller than it is shown goes through the same: a pixel shown counts the samples of the frame by how
+//     near it they fell, in its own pixels, and has as much of a sample from them as a picture of its own size would have
+//     given (Epic counts a history's samples a pixel shown the same way, `r.TSR.History.SampleCount`). What was seen before
+//     is held to the pixels drawn around it. A pixel that has nothing yet shows the samples about it, smoothed.
 //   - It is not taken where a surface that stood in front has gone (all nine depths there are nearer than this one's would
 //     have been), past the picture's edge, or after a cut.
 //   - It is kept in halves, whose steps are wider than a sixteenth of what is left to go once a pixel is nearly there. So
@@ -23,16 +27,16 @@
 // `render-shader/tests/temporal.rs` runs it on the CPU.
 
 struct View {
-    // Its rectangle in its target, in pixels: x, y, width, height.
+    // The rectangle it was drawn in, in pixels: x, y, width, height.
     rect: vec4f,
-    // xy: how far this frame's picture is moved, in pixels, y down. z: what its light is multiplied by before the tone map.
+    // xy: how far this frame's picture is moved, in the pixels drawn, y down. z: what its light is multiplied by before the tone map.
     // w: 1 when the frame before's is this view's.
     jitter: vec4f,
-    // A pixel's place in the target to the x and y a metre ahead: `pixel * place.xy + place.zw`.
+    // A drawn pixel's place in its target to the x and y a metre ahead: `pixel * place.xy + place.zw`.
     place: vec4f,
     // A place in the view, w 1, to the depth it had in the frame before, had it stood still.
     depth_before: vec4f,
-    // A pixel's place in the target, of a picture that is moved by nothing, to where the frame before saw what is endlessly
+    // A shown pixel's place in its target, of a picture that is moved by nothing, to where the frame before saw what is endlessly
     // far there: the clip space's x, y and w, as `(away_x * x + away_y * y + away).xyz`. And `away.w`: the depth from
     // which on nothing was drawn.
     away_x: vec4f,
@@ -40,6 +44,8 @@ struct View {
     away: vec4f,
     // x: this frame's turn in what is left to chance, 0 to 1: the golden ratio's multiples, which fill it evenly.
     turn: vec4f,
+    // The rectangle it is shown in, and the frame before's was: `rect`, or a larger one.
+    shown: vec4f,
 }
 
 @group(0) @binding(0) var<uniform> view: View;
@@ -53,8 +59,8 @@ struct View {
 // The depth and how many frames are in the mean, two halves.
 @group(0) @binding(8) var kept: texture_storage_2d<r32uint, write>;
 
-// The frames in the mean at most: Epic's `r.TSR.History.SampleCount`. And where the picture moves by a pixel a frame or
-// more: a mean of more is a smear (`r.TSR.Velocity.WeightClampingSampleCount`).
+// The frames in the mean at most, of a picture drawn at its own size, and of any other as many samples a pixel shown:
+// Epic's `r.TSR.History.SampleCount`. And where the picture moves by a pixel a frame or more: a mean of more is a smear (`r.TSR.Velocity.WeightClampingSampleCount`).
 const FRAMES: f32 = 16.0;
 const FRAMES_MOVING: f32 = 4.0;
 // A sample's weight a distance off in pixels, exp(-FALL d^2): the Gaussian that is nearest to a Blackman-Harris filter
@@ -95,7 +101,13 @@ fn joined(c: vec3f) -> vec3f {
     return vec3f(rest + c.y, c.x + c.z, rest - c.y);
 }
 
-// A pixel of the view, the nearest inside it.
+// A pixel the view is shown in, the nearest inside it.
+fn inside_shown(pixel: vec2i) -> vec2i {
+    let first = vec2i(view.shown.xy);
+    return clamp(pixel, first, first + vec2i(view.shown.zw) - 1);
+}
+
+// A pixel the view was drawn in, the nearest inside it.
 fn inside(pixel: vec2i) -> vec2i {
     let first = vec2i(view.rect.xy);
     return clamp(pixel, first, first + vec2i(view.rect.zw) - 1);
@@ -133,14 +145,13 @@ fn nearest_about(at: vec2i) -> Nearest {
     return found;
 }
 
-// Where in the target the frame before saw what is at `at` now, in pixels (xy), and how deep, had it stood still (z). A
-// depth of 0: it did not.
-fn place_before(at: vec2i) -> vec3f {
-    let middle = vec2f(at) + 0.5;
+// Where the frame before showed what is at `middle` now, in the pixels shown (xy), and how deep, had it stood still (z). A
+// depth of 0: it did not. `at`: the pixel drawn that is nearest to it.
+fn place_before(middle: vec2f, at: vec2i) -> vec3f {
     let front = nearest_about(at);
     if (front.depth < FAR) {
         // half the way in the clip space's units, whose y goes up; neither frame's move is in it
-        let moved = textureLoad(velocity, front.pixel, 0).xy * vec2f(view.rect.z, -view.rect.w);
+        let moved = textureLoad(velocity, front.pixel, 0).xy * vec2f(view.shown.z, -view.shown.w);
         let ahead = (vec2f(front.pixel) + 0.5) * view.place.xy + view.place.zw;
         return vec3f(middle + moved, dot(vec4f(ahead * front.depth, front.depth, 1.0), view.depth_before));
     }
@@ -148,7 +159,7 @@ fn place_before(at: vec2i) -> vec3f {
     if (clip.z <= 0.0) {
         return vec3f(0.0);
     }
-    return vec3f(view.rect.xy + (vec2f(0.5) + vec2f(0.5, -0.5) * clip.xy / clip.z) * view.rect.zw, FAR);
+    return vec3f(view.shown.xy + (vec2f(0.5) + vec2f(0.5, -0.5) * clip.xy / clip.z) * view.shown.zw, FAR);
 }
 
 // How many frames' mean is at `place` of the frame before, 0 where it is of another surface: one that stood in front of
@@ -158,16 +169,16 @@ fn frames_before(place: vec2f, depth: f32) -> f32 {
     var deepest = 0.0;
     for (var y = -1; y <= 1; y++) {
         for (var x = -1; x <= 1; x++) {
-            deepest = max(deepest, unpack2x16float(textureLoad(before_kept, inside(at + vec2i(x, y)), 0).x).x);
+            deepest = max(deepest, unpack2x16float(textureLoad(before_kept, inside_shown(at + vec2i(x, y)), 0).x).x);
         }
     }
-    let frames = unpack2x16float(textureLoad(before_kept, inside(at), 0).x).y;
+    let frames = unpack2x16float(textureLoad(before_kept, inside_shown(at), 0).x).y;
     return select(frames, 0.0, deepest < min(depth, FAR) * GONE);
 }
 
 fn before_at(place: vec2f) -> vec4f {
-    let edge = view.rect.xy + 0.5;
-    let held = clamp(place, edge, edge + view.rect.zw - 1.0);
+    let edge = view.shown.xy + 0.5;
+    let held = clamp(place, edge, edge + view.shown.zw - 1.0);
     return textureSampleLevel(before, linear_edge, held / vec2f(textureDimensions(before)), 0.0);
 }
 
@@ -195,20 +206,27 @@ fn smooth_before(place: vec2f) -> vec4f {
     return max(sum / (whole + left + right + above + below), vec4f(0.0));
 }
 
-// What the pixels about one show now.
+// What the pixels about a place show now.
 struct Around {
-    // The picture there, moved back to its place: brightness and two differences of colour.
-    now: vec3f,
-    alpha: f32,
+    // The picture there, moved back to its place, and its alpha: brightness and two differences of colour.
+    now: vec4f,
+    // What fell so near the place that it is of the pixel shown there, and how much of a sample that is: `now` and 1 in a
+    // picture drawn at its own size.
+    near: vec4f,
+    sample: f32,
     // The box what was seen before is held to, and that of the alpha.
     least: vec3f,
     most: vec3f,
     alphas: vec2f,
 }
 
-fn around(at: vec2i) -> Around {
+// `at`: the pixel drawn that is nearest to the place; `first`: from the place to what that pixel shows, in the pixels drawn.
+fn around(at: vec2i, first: vec2f) -> Around {
+    let finer = view.shown.zw / view.rect.zw;
     var sum = vec4f(0.0);
     var weights = 0.0;
+    var near = vec4f(0.0);
+    var nears = 0.0;
     var least = vec4f(MOST);
     var most = vec4f(-MOST);
     var least_cross = vec4f(MOST);
@@ -217,10 +235,14 @@ fn around(at: vec2i) -> Around {
         for (var x = -1; x <= 1; x++) {
             let light = light_at(inside(at + vec2i(x, y)));
             let c = vec4f(parted(weighed(light.xyz * view.jitter.z)), light.w);
-            let off = vec2f(f32(x), f32(y)) - view.jitter.xy;
+            let off = first + vec2f(f32(x), f32(y));
             let weight = exp(-FALL * dot(off, off));
             sum += c * weight;
             weights += weight;
+            let off_shown = off * finer;
+            let weight_shown = exp(-FALL * dot(off_shown, off_shown));
+            near += c * weight_shown;
+            nears += weight_shown;
             least = min(least, c);
             most = max(most, c);
             if (x == 0 || y == 0) {
@@ -231,7 +253,7 @@ fn around(at: vec2i) -> Around {
     }
     let now = sum / weights;
     let slack = SLACK * sqrt(max(now.x, 0.0));
-    return Around(now.xyz, now.w, min(0.5 * (least + least_cross), now).xyz - slack,
+    return Around(now, near / nears, min(nears / weights, 1.0), min(0.5 * (least + least_cross), now).xyz - slack,
         max(0.5 * (most + most_cross), now).xyz + slack, vec2f(least.w, most.w));
 }
 
@@ -255,42 +277,60 @@ fn share_kept(old: f32, least: f32, most: f32, now: f32) -> f32 {
 
 struct Made {
     light: vec4f,
-    // How many frames are in it.
+    // How many samples are in it: of a picture drawn at its own size, one a frame.
     frames: f32,
 }
 
+// A mean, its alpha last, as the light it is of.
+fn light_of(mean: vec4f) -> vec4f {
+    let light = unweighed(max(joined(mean.xyz), vec3f(0.0))) / view.jitter.z;
+    return vec4f(min(light, vec3f(MOST)), mean.w);
+}
+
+// What the pixel shown at `at` shows.
 fn made_at(at: vec2i) -> Made {
-    let here = around(at);
-    let alone = Made(vec4f(unweighed(max(joined(here.now), vec3f(0.0))) / view.jitter.z, here.alpha), 1.0);
+    let middle = vec2f(at) + 0.5;
+    let drawn = nearest_drawn(at);
+    let here = around(drawn, vec2f(drawn) + 0.5 - view.jitter.xy - drawn_place(middle));
+    let alone = Made(light_of(here.now), here.sample);
     if (view.jitter.w == 0.0) {
         return alone;
     }
-    let was = place_before(at);
-    if (was.z <= 0.0 || any(was.xy < view.rect.xy) || any(was.xy > view.rect.xy + view.rect.zw)) {
+    let was = place_before(middle, drawn);
+    if (was.z <= 0.0 || any(was.xy < view.shown.xy) || any(was.xy > view.shown.xy + view.shown.zw)) {
         return alone;
     }
-    let speed = distance(was.xy, vec2f(at) + 0.5);
-    let frames = min(frames_before(was.xy, was.z), mix(FRAMES, FRAMES_MOVING, saturate(speed)) - 1.0);
-    if (frames < 1.0) {
+    let speed = distance(was.xy, middle);
+    let frames = min(frames_before(was.xy, was.z), mix(FRAMES, FRAMES_MOVING, saturate(speed)) - here.sample);
+    if (frames <= 0.0) {
         return alone;
     }
     let old = smooth_before(was.xy);
-    let held = held_to(here.now, parted(weighed(old.xyz * view.jitter.z)), here.least, here.most);
-    let share = share_kept(held.x, here.least.x, here.most.x, here.now.x) / (frames + 1.0);
-    let light = unweighed(max(joined(mix(held, here.now, share)), vec3f(0.0))) / view.jitter.z;
-    let alpha = mix(clamp(old.w, here.alphas.x, here.alphas.y), here.alpha, share);
-    return Made(vec4f(min(light, vec3f(MOST)), alpha), frames + 1.0);
+    let held = held_to(here.now.xyz, parted(weighed(old.xyz * view.jitter.z)), here.least, here.most);
+    let share = share_kept(held.x, here.least.x, here.most.x, here.now.x) * here.sample / (frames + here.sample);
+    let kept = vec4f(held, clamp(old.w, here.alphas.x, here.alphas.y));
+    return Made(light_of(mix(kept, here.near, share)), frames + here.sample);
+}
+
+// A place among the pixels shown, among those drawn.
+fn drawn_place(place: vec2f) -> vec2f {
+    return view.rect.xy + (place - view.shown.xy) * (view.rect.zw / view.shown.zw);
+}
+
+// The pixel drawn that shows what is nearest to the middle of the pixel shown at `at`.
+fn nearest_drawn(at: vec2i) -> vec2i {
+    return inside(vec2i(floor(drawn_place(vec2f(at) + 0.5) + view.jitter.xy)));
 }
 
 @compute @workgroup_size(8, 8)
 fn cs_resolve(@builtin(global_invocation_id) id: vec3u) {
-    if (any(vec2f(id.xy) >= view.rect.zw)) {
+    if (any(vec2f(id.xy) >= view.shown.zw)) {
         return;
     }
-    let at = vec2i(view.rect.xy) + vec2i(id.xy);
+    let at = vec2i(view.shown.xy) + vec2i(id.xy);
     let made = made_at(at);
     textureStore(resolved, at, halved(made.light, chances(at)));
-    textureStore(kept, at, vec4u(pack2x16float(vec2f(depth_at(at), made.frames)), 0u, 0u, 0u));
+    textureStore(kept, at, vec4u(pack2x16float(vec2f(depth_at(nearest_drawn(at)), made.frames)), 0u, 0u, 0u));
 }
 
 // Numbers of 0 up to 1, one for each of four values of a pixel, others the next frame (Jimenez 2014's interleaved gradient
@@ -308,13 +348,19 @@ fn halved(c: vec4f, chance: vec4f) -> vec4f {
     return floor(c / step + chance) * step;
 }
 
-// A view whose picture is not moved, in a target with one whose is: as it is.
+// A view whose picture is not moved, in a target with one whose is: as it is, or stretched.
 @compute @workgroup_size(8, 8)
 fn cs_copy(@builtin(global_invocation_id) id: vec3u) {
-    if (any(vec2f(id.xy) >= view.rect.zw)) {
+    if (any(vec2f(id.xy) >= view.shown.zw)) {
         return;
     }
-    let at = vec2i(view.rect.xy) + vec2i(id.xy);
-    textureStore(resolved, at, textureLoad(seen, at, 0));
+    let at = vec2i(view.shown.xy) + vec2i(id.xy);
+    let place = drawn_place(vec2f(at) + 0.5);
+    if (all(view.rect.zw == view.shown.zw)) {
+        textureStore(resolved, at, textureLoad(seen, vec2i(floor(place)), 0));
+    } else {
+        let held = clamp(place, view.rect.xy + 0.5, view.rect.xy + view.rect.zw - 0.5);
+        textureStore(resolved, at, textureSampleLevel(seen, linear_edge, held / vec2f(textureDimensions(seen)), 0.0));
+    }
     textureStore(kept, at, vec4u(0u));
 }

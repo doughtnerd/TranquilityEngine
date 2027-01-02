@@ -958,7 +958,7 @@ fn plan_draws<K: Kinds>(
         }
         state.own_refusals = 0;
     }
-    let size = graph.surface_size();
+    let size = graph.internal_size();
     if size.contains(&0) {
         return;
     }
@@ -970,7 +970,7 @@ fn plan_draws<K: Kinds>(
     };
     let c = columns(&rows);
     let t = tables::tables(&table_rows);
-    let own = own_targets(frame, size);
+    let own = own_targets(frame, graph);
     for pass in 0..c.pass_kind.len() {
         if c.pass_kind[pass] != pass_kind::GEOMETRY {
             continue;
@@ -2032,6 +2032,8 @@ pub(super) const MIRROR_KIND: u8 = 1;
 pub(super) struct OwnTargets {
     set: [u8; RULE_VIEWS],
     size: [[u32; 2]; MAX_OWN],
+    /// The size each is shown at: `size`'s, or more where the anti-aliasing makes the picture larger than it was drawn.
+    shown: [[u32; 2]; MAX_OWN],
     count: u8,
     /// The sets of the cameras, the first ones: those after them are the mirrors', then a probe's face.
     cameras: u8,
@@ -2044,6 +2046,7 @@ impl Default for OwnTargets {
         OwnTargets {
             set: [0; RULE_VIEWS],
             size: [[0; 2]; MAX_OWN],
+            shown: [[0; 2]; MAX_OWN],
             count: 0,
             cameras: 0,
             face: 0,
@@ -2064,10 +2067,22 @@ impl OwnTargets {
         usize::from(self.count)
     }
 
-    /// Own set `k`'s size in pixels: its view's rectangle's on the canvas ([`view_pixels`]), where present shows it a
-    /// texel a pixel.
+    /// The size own set `k` is drawn at, in pixels: its view's rectangle's ([`view_pixels`]) in the size the canvas is
+    /// drawn at.
     pub fn size(&self, k: usize) -> [u32; 2] {
         self.size[k - 1]
+    }
+
+    /// The size own set `k`'s finish has: its view's rectangle's on the canvas, where present shows it a texel a pixel.
+    pub fn shown(&self, k: usize) -> [u32; 2] {
+        self.shown[k - 1]
+    }
+
+    /// Adds a set for view row `row`, drawn and shown at these sizes.
+    fn add(&mut self, row: usize, size: [u32; 2], shown: [u32; 2]) {
+        (self.size[self.count()], self.shown[self.count()]) = (size, shown);
+        self.count += 1;
+        self.set[row] = self.count;
     }
 
     /// Whether own set `k` is a probe's face or a mirror's picture: light to be copied, that is not tone-mapped and that
@@ -2095,7 +2110,7 @@ fn overlap(a: [u32; 4], b: [u32; 4]) -> bool {
 
 /// **The rule, in one place** (task V1, ruling R85): a canvas view ([`CANVAS_KINDS`]) whose rectangle in pixels shares
 /// a pixel with an earlier canvas view's, in row order (the cameras' order: depth, then the World's), gets targets of
-/// its own (up to [`MAX_OWN`] sets), the size of that rectangle ([`view_pixels`]); every other view draws into the
+/// its own (up to [`MAX_OWN`] sets), the size of that rectangle ([`view_pixels`]) in the `drawn` size; every other view draws into the
 /// surface's shared targets in its rectangle. So
 /// split screen and disjoint insets cost nothing more, and a picture-in-picture, a mirror or a minimap drawn over the
 /// main view gets its own depth, G-buffer, scene colour and finish, which present composes over the views before it.
@@ -2110,7 +2125,13 @@ fn overlap(a: [u32; 4], b: [u32; 4]) -> bool {
 ///
 /// **A mirror's picture** (each view of [`MIRROR_KIND`]; task D13c) has a set of its view's own size too, after the
 /// cameras' and before the face's, while there is one left: the host asks for no more mirrors than there are.
-pub(super) fn own_sets(kinds: &[u8], rects: &[[f32; 4]], sides: &[[u32; 2]], size: [u32; 2]) -> OwnTargets {
+pub(super) fn own_sets(
+    kinds: &[u8],
+    rects: &[[f32; 4]],
+    sides: &[[u32; 2]],
+    size: [u32; 2],
+    drawn: [u32; 2],
+) -> OwnTargets {
     let mut out = OwnTargets::default();
     let mut seen = [[0u32; 4]; RULE_VIEWS];
     let mut seen_count = 0;
@@ -2128,9 +2149,9 @@ pub(super) fn own_sets(kinds: &[u8], rects: &[[f32; 4]], sides: &[[u32; 2]], siz
             .iter()
             .any(|&earlier| overlap(earlier, rect));
         if overlaps && out.count() < most {
-            out.size[out.count()] = [rect[2], rect[3]];
-            out.count += 1;
-            out.set[row] = out.count;
+            // (one too small to have a pixel of its own is drawn a pixel large)
+            let [width, height] = view_pixels(rects[row], drawn).map_or([1; 2], |[_, _, width, height]| [width, height]);
+            out.add(row, [width, height], [rect[2], rect[3]]);
         }
         seen[seen_count] = rect;
         seen_count += 1;
@@ -2138,23 +2159,20 @@ pub(super) fn own_sets(kinds: &[u8], rects: &[[f32; 4]], sides: &[[u32; 2]], siz
     out.cameras = out.count;
     for row in (0..rows).filter(|&row| kinds[row] == MIRROR_KIND && !sides[row].contains(&0)) {
         if out.count() < most {
-            out.size[out.count()] = sides[row];
-            out.count += 1;
-            out.set[row] = out.count;
+            out.add(row, sides[row], sides[row]);
         }
     }
     if let Some(row) = face {
-        out.size[out.count()] = sides[row];
-        out.count += 1;
-        out.set[row] = out.count;
+        out.add(row, sides[row], sides[row]);
         out.face = out.count;
     }
     out
 }
 
-/// [`own_sets`] over the frame's view rows (`View.kind`, `View.rect`; the frame's `view_count` of them) on targets of
-/// `size` pixels. Nothing (every view shares) before a plan has published the views, or with no surface size.
-pub(super) fn own_targets(frame: &FrameContext, size: [u32; 2]) -> OwnTargets {
+/// [`own_sets`] over the frame's view rows (`View.kind`, `View.rect`; the frame's `view_count` of them) on `graph`'s
+/// surface. Nothing (every view shares) before a plan has published the views, or with no surface size.
+pub(super) fn own_targets(frame: &FrameContext, graph: &GraphState) -> OwnTargets {
+    let size = graph.surface_size();
     if size.contains(&0) {
         return OwnTargets::default();
     }
@@ -2170,7 +2188,7 @@ pub(super) fn own_targets(frame: &FrameContext, size: [u32; 2]) -> OwnTargets {
     for (side, (&width, &height)) in sides.iter_mut().zip(widths.iter().zip(heights)).take(rows) {
         *side = [u32::from(width), u32::from(height)];
     }
-    own_sets(&kinds[..rows], &rects[..rows], &sides, size)
+    own_sets(&kinds[..rows], &rects[..rows], &sides, size, graph.internal_size())
 }
 
 #[cfg(test)]
@@ -2186,11 +2204,18 @@ mod own_target_tests {
 
     /// The rule over views as large as the canvas.
     fn own_sets(kinds: &[u8], rects: &[[f32; 4]], size: [u32; 2]) -> OwnTargets {
-        super::own_sets(kinds, rects, &vec![size; kinds.len()], size)
+        super::own_sets(kinds, rects, &vec![size; kinds.len()], size, size)
     }
 
     fn sets(t: &OwnTargets, rows: u32) -> Vec<usize> {
         (0..rows).map(|row| t.of(row)).collect()
+    }
+
+    #[test]
+    fn a_set_drawn_smaller_than_the_canvas_is_shown_at_its_rectangles_size() {
+        let sides = [[640, 360], [160, 90], [256, 128]];
+        let t = super::own_sets(&[0, 0, MIRROR_KIND], &[WHOLE, INSET, WHOLE], &sides, [640, 360], [426, 240]);
+        assert_eq!(([1, 2].map(|k| t.size(k)), [1, 2].map(|k| t.shown(k))), ([[107, 60], [256, 128]], [[160, 90], [256, 128]]));
     }
 
     #[test]
@@ -2260,12 +2285,12 @@ mod own_target_tests {
     fn a_probes_face_has_the_last_set_of_its_own_size_and_the_cameras_keep_their_numbers() {
         let sides = [[640, 360], [128, 128], [640, 360], [64, 64]];
         let kinds = [0, PROBE_KIND, 0, PROBE_KIND];
-        let t = super::own_sets(&kinds, &[WHOLE; 4], &sides, [640, 360]);
+        let t = super::own_sets(&kinds, &[WHOLE; 4], &sides, [640, 360], [640, 360]);
         assert_eq!(sets(&t, 4), [0, 2, 1, 0], "one face a frame");
         assert_eq!((t.count(), t.size(1), t.size(2)), (2, [640, 360], [128, 128]));
         assert_eq!([0, 1, 2].map(|k| t.is_face(k)), [false, false, true]);
         // the only camera's frame
-        let t = super::own_sets(&kinds[..2], &[WHOLE; 2], &sides, [640, 360]);
+        let t = super::own_sets(&kinds[..2], &[WHOLE; 2], &sides, [640, 360], [640, 360]);
         assert_eq!((sets(&t, 2), t.is_face(1)), (vec![0, 1], true));
         // more cameras over one another than there are sets: the face still has its own
         let mut kinds = [0; MAX_OWN + 2];
@@ -2277,7 +2302,7 @@ mod own_target_tests {
         // mirrors stand between them, each of its own size, and take what is left
         let sides = [[640, 360], [320, 180], [128, 128], [160, 90], [640, 360]];
         let kinds = [0, MIRROR_KIND, PROBE_KIND, MIRROR_KIND, 0];
-        let t = super::own_sets(&kinds, &[WHOLE; 5], &sides, [640, 360]);
+        let t = super::own_sets(&kinds, &[WHOLE; 5], &sides, [640, 360], [640, 360]);
         assert_eq!(sets(&t, 5), [0, 2, 4, 3, 1]);
         assert_eq!([2, 3, 4].map(|k| t.size(k)), [[320, 180], [160, 90], [128, 128]]);
         assert_eq!([0, 1, 2, 3, 4].map(|k| t.is_face(k)), [false, false, true, true, true]);
@@ -2289,7 +2314,7 @@ mod own_target_tests {
         want.extend([0, MAX_OWN]);
         assert_eq!(sets(&t, MAX_OWN as u32 + 2), want);
         // a face of no size is none
-        let t = super::own_sets(&[0, PROBE_KIND], &[WHOLE; 2], &[[64, 64], [0, 0]], [64, 64]);
+        let t = super::own_sets(&[0, PROBE_KIND], &[WHOLE; 2], &[[64, 64], [0, 0]], [64, 64], [64, 64]);
         assert_eq!((t.count(), t.is_face(0)), (0, false));
     }
 

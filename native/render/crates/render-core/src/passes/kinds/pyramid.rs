@@ -203,7 +203,7 @@ pub fn views(frame: &FrameContext, out: &mut [u32; VIEWS_MOST]) -> usize {
 
 /// The frame's places (the contract's sizes): the rectangle of its depth texture of each view of [`views`], and its
 /// texels after the view before's; a view with no pixel is left out. Returns how many, and the texels of them all. A
-/// pure function of the frame's rows and the surface's size: a reader in another kind (the clusters' culls) lays the
+/// pure function of the frame's rows and the size it is drawn at: a reader in another kind (the clusters' culls) lays the
 /// frame out with it and finds the places this kind writes ([`Pyramid::first`], [`Pyramid::size`]).
 pub fn lay_out(
     graph: &GraphState,
@@ -215,8 +215,8 @@ pub fn lay_out(
     if views == 0 {
         return (0, 0);
     }
-    let surface = graph.surface_size();
-    let targets = own_targets(frame, surface);
+    let drawn = graph.internal_size();
+    let targets = own_targets(frame, graph);
     let table = frame.scene.views();
     // SAFETY: read between the plan that published the views and the frame's last pass; nothing writes them.
     let rects = unsafe { table.column(View::rect) };
@@ -225,7 +225,7 @@ pub fn lay_out(
     for &view in &rows[..views] {
         let set = targets.of(view);
         let (graph_view, rect) = if set == 0 {
-            (0, view_pixels(rects[view as usize], surface))
+            (0, view_pixels(rects[view as usize], drawn))
         } else {
             let [width, height] = targets.size(set);
             (OwnTargets::view(set), Some([0, 0, width, height]))

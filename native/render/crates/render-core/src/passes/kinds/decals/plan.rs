@@ -13,6 +13,7 @@ use super::super::super::rect::view_pixels;
 use super::super::super::scene::{fill, own_targets, room, OwnTargets};
 use super::super::ShaderWords;
 use super::record::{self, DECAL_WORDS, VIEW_WORDS};
+use crate::graph::GraphState;
 use crate::scene::handles::index_of;
 use crate::{Capacities, FrameContext};
 
@@ -173,15 +174,15 @@ impl Plan {
         self.views.iter().any(|view| view.set == set && view.count != 0)
     }
 
-    /// The frame's decals over targets of `size` pixels, whose own sets it answers. Allocates nothing.
-    pub fn build(&mut self, frame: &FrameContext, size: [u32; 2]) -> OwnTargets {
+    /// The frame's decals over `graph`'s targets, whose own sets it answers. Allocates nothing.
+    pub fn build(&mut self, frame: &FrameContext, graph: &GraphState) -> OwnTargets {
         self.views.clear();
         self.records.clear();
         self.shown.clear();
         self.draws.clear();
         self.materials.clear();
         self.sorted.clear();
-        let targets = own_targets(frame, size);
+        let (size, targets) = (graph.internal_size(), own_targets(frame, graph));
         if size.contains(&0) || !any(frame) || frame.scene.rows(PassRow::DESC.id) == 0 {
             return targets;
         }

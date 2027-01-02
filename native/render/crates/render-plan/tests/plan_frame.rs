@@ -787,3 +787,65 @@ fn a_view_that_asks_has_its_picture_moved_within_its_pixels() {
         assert!(places.iter().sum::<f32>().abs() / 8.0 < 0.07, "{places:?}");
     }
 }
+
+/// The canvas is drawn smaller when the anti-aliasing puts every camera of it together over the frames, which makes it the
+/// canvas's size again; its pictures are then moved within the pixels drawn, by as many more places.
+#[test]
+fn a_canvas_whose_cameras_all_move_is_drawn_smaller() {
+    let t = table(8, 0xab);
+    let camera = |key: u32, flags: u16, target: u32, rect: [f32; 4]| {
+        let mut r = ViewRequest {
+            key_hash: key,
+            depth: key as f32,
+            target,
+            target_width: 192,
+            target_height: 96,
+            rect,
+            fov_y: 1.0,
+            near: 0.1,
+            far: 10.0,
+            flags,
+            ..ViewRequest::default()
+        };
+        [0, 5, 10, 15].iter().for_each(|&k| r.world[k] = 1.0);
+        (true, r)
+    };
+    let asks = view_request_flags::JITTER;
+    let [left, right] = [[0.0, 0.0, 0.5, 1.0], [0.5, 0.0, 0.5, 1.0]];
+    let mut plan = |requests: &[(bool, ViewRequest)], frame: u32, scale: f32| {
+        let settings = FrameSettings { frame, dr_scale_max: scale, ..FrameSettings::default() };
+        let mut block = requests_block(requests);
+        let count = requests.len() as u32;
+        assert_eq!(plan_block(&mut ViewPlanner::default(), &mut block, count, &settings, &[], &t.views), Status::Ok);
+        let v = &t.views;
+        // SAFETY: the table's own columns, after the call that wrote them.
+        unsafe {
+            (0..requests.len())
+                .map(|row| {
+                    let size = [v.column(View::width)[row], v.column(View::height)[row]];
+                    (v.column(View::dr_scale)[row], size, v.column(View::jitter)[row])
+                })
+                .collect::<Vec<_>>()
+        }
+    };
+    let both = [camera(1, asks, 0, left), camera(2, asks, 0, right), camera(3, asks, 9, left)];
+    // each keeps the size it is shown at, which the matrices and the levels of detail go by; a texture is drawn whole
+    let views = plan(&both, 3, 0.5);
+    assert_eq!(views.iter().map(|view| (view.0, view.1)).collect::<Vec<_>>(), [(0.5, [96, 96]), (0.5, [96, 96]), (1.0, [192, 96])]);
+    // one that is not moved, or a scale that is none: as it was
+    for (requests, scale) in [
+        ([camera(1, asks, 0, left), camera(2, 0, 0, right), both[2].clone()], 0.5),
+        (both.clone(), 0.0),
+        (both.clone(), 1.0),
+        (both.clone(), f32::NAN),
+    ] {
+        assert!(plan(&requests, 3, scale).iter().all(|view| view.0 == 1.0), "{scale}");
+    }
+    // a pixel drawn is four shown: 32 places, each within the 48 by 48 pixels drawn
+    let moves: Vec<[f32; 2]> = (0..64).map(|frame| plan(&both, frame, 0.5)[0].2).collect();
+    assert_eq!(moves[..32], moves[32..]);
+    for (k, &by) in moves[..32].iter().enumerate() {
+        assert!(by.iter().all(|by| by.abs() <= 1.0 / 48.0), "{by:?}");
+        assert!(!moves[..k].contains(&by));
+    }
+}

@@ -51,7 +51,7 @@ const KEYS = [
   "materialVariants",
   "msaa",
   "fxaa",
-  "upscaling",
+  "dynamicResolution",
   "ssr",
   "ssgi",
   "halfResParticles",
@@ -211,8 +211,8 @@ export class WorldScan {
     const gathered = giCameraPlan(giRulesOf(world, null), antialias, main.projection !== "orthographic", false);
     if (passes.ssr && (gathered === null || gathered.reflections === "off")) this.say("ssr");
     if (passes.ssgi && gathered === null) this.say("ssgi");
-    // (TAA itself is drawn: task D10′)
-    if (antialias === "taa" && tier.upscaling !== "nativeAA") this.say("upscaling");
+    // (TAA itself is drawn, and its upscaling: task D10′)
+    if (antialias === "taa" && tier.dynamicResolution) this.say("dynamicResolution");
     if (antialias === "fxaa" || antialias === "smaa") this.say("fxaa");
   }
 

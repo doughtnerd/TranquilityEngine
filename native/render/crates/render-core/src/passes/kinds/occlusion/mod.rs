@@ -196,7 +196,7 @@ impl AmbientOcclusion {
         let mut sets = 0;
         let mut layers = [0u32; 1 + MAX_OWN];
         let views = frame.scene.views();
-        let targets = own_targets(frame, graph.surface_size());
+        let targets = own_targets(frame, graph);
         geometry_views(frame, graph, &targets, |seen| {
             sets |= 1 << seen.set;
             let mut records = frame.records.each::<Record>();
@@ -505,7 +505,7 @@ impl Kind for AmbientOcclusion {
         if before != Self::BEFORE || !asked(frame) {
             return 0;
         }
-        1 + PIPELINES * (1 + own_targets(frame, graph.surface_size()).count())
+        1 + PIPELINES * (1 + own_targets(frame, graph).count())
     }
 
     fn setup(&mut self, before: Pass, setup: &mut Setup<'_>) {
@@ -533,7 +533,7 @@ impl Kind for AmbientOcclusion {
             // no result of this frame's for the next to go on from
             self.now.clear();
         }
-        let targets = own_targets(setup.frame, setup.graph.surface_size());
+        let targets = own_targets(setup.frame, setup.graph);
         for set in (0..=targets.count()).filter(|set| sets & 1 << set != 0) {
             let size = size_of(&targets, set);
             self.sets[set] = if ready && self.traced.iter().any(|traced| traced.seen.set == set) {

@@ -39,9 +39,32 @@ pub fn view_pixels(rect: [f32; 4], size: [u32; 2]) -> Option<[u32; 4]> {
     (right > left && high > low).then(|| [left, size[1] - high, right - left, high - low])
 }
 
+/// The size a picture of `size` pixels is drawn at, at `scale` of it each way: to the nearest even number of pixels, so
+/// that a half of it is whole, two at least (`internalSize` of the engine's `render/upscaling.ts`). `size` itself at a scale
+/// that is not between 0 and 1.
+pub fn drawn_size(size: [u32; 2], scale: f32) -> [u32; 2] {
+    if !(scale > 0.0 && scale < 1.0) {
+        return size;
+    }
+    size.map(|side| {
+        let even = 2 * (f64::from(side) * f64::from(scale) / 2.0 + 0.5) as u32;
+        even.max(2).min(side)
+    })
+}
+
 #[cfg(test)]
 mod tests {
-    use super::view_pixels;
+    use super::{drawn_size, view_pixels};
+
+    #[test]
+    fn a_picture_is_drawn_at_an_even_share_of_its_size() {
+        assert_eq!(drawn_size([1920, 1080], 1.0 / 1.5), [1280, 720]);
+        assert_eq!(drawn_size([1921, 1081], 0.5), [960, 540]);
+        assert_eq!(drawn_size([3, 1], 0.1), [2, 1]);
+        for whole in [0.0, 1.0, -1.0, f32::NAN] {
+            assert_eq!(drawn_size([641, 361], whole), [641, 361]);
+        }
+    }
 
     #[test]
     fn a_views_rectangle_from_the_bottom_left_is_its_pixels_from_the_top_left() {

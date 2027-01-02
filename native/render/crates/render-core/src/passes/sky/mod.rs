@@ -859,7 +859,7 @@ pub(super) fn declare(state: &mut SkyState, targets: &OwnTargets, graph: &mut Gr
         }
         let view = view_of(set);
         if marches {
-            let [width, height] = if set == 0 { graph.surface_size() } else { targets.size(set) };
+            let [width, height] = if set == 0 { graph.internal_size() } else { targets.size(set) };
             let half = |format| TextureDecl::fixed(format, width.div_ceil(2), height.div_ceil(2));
             let mut march = graph.add_pass(PASSES[MARCH]);
             march.view(view).kind(PassKind::Volumetric).work(PassWork::Compute);

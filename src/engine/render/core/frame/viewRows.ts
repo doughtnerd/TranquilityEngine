@@ -49,9 +49,10 @@ import type { World } from "../../../core/World";
 import type { Camera } from "../../camera";
 import { PostProcessing } from "../../components";
 import { Graphics } from "../../Graphics";
-import { finishExposure, type ToneMappingName } from "../../postEffects";
+import { finishExposure, upscaleModeOf, type ToneMappingName } from "../../postEffects";
 import { renderSpace } from "../../renderOrigin";
 import type { PixelGrid } from "../../RenderSurface";
+import { upscaleScale } from "../../upscaling";
 import { viewportRectInto, type ViewportRect } from "../../viewportRect";
 import { cameraView } from "../../visibility/views";
 import type { VisibilityView } from "../../visibility/types";
@@ -192,6 +193,8 @@ export class ViewRows {
     this.gpuCulls = this.gpuCull && Graphics.tier.occlusionBuffer !== "off" && this.occludes;
     if (this.gpuCulls) this.host.requestStages(FRAME_FLAGS.GPU_CULLING);
     if (n === 0) return;
+    // The planner keeps to it where every camera of the canvas is one the anti-aliasing puts together (`JITTER` below).
+    settings.drScaleMax = upscaleScale(upscaleModeOf(Graphics.tier, Graphics.upscaling));
     settings.viewCount += n;
     settings.passCount += n;
     capacities.views = Math.max(capacities.views, settings.viewCount);

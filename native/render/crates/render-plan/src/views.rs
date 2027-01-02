@@ -33,17 +33,20 @@
 //!
 //! # What the core adds (no `planFrame()` output holds it)
 //!
-//! - **Drawn size** (`width`, `height`, at most 65,535): a canvas view's is that of the pixels it draws, its
+//! - **Size** (`width`, `height`, at most 65,535): a canvas view's is that of the pixels it is shown in, its
 //!   rectangle with each edge rounded ([`crate::rect`]: up to a pixel from `Camera._devicePixelSize()`, which rounds
 //!   the width and the height, so split screen's halves of an odd width differ); a texture view's is its texture's; the
 //!   preview's height is its rectangle's height on the canvas, and its width the rectangle's width, or for an
 //!   orthographic camera with an `aspect`, the height times that (planFrame's "an orthographic camera takes `aspect`
-//!   instead of the canvas's"). The matrices use the drawn size's width over height as `cameraView()` does.
+//!   instead of the canvas's"). The matrices use this size's width over height as `cameraView()` does.
 //! - **Matrices and planes** (`view_projection`, `planes`, `view_matrix`, `projection`): `cameraView()`'s arithmetic on
 //!   the camera's `world`, `fov_y` or `ortho_size`, `near` and `far` ([`camera`]). The preview's are its camera
 //!   request's.
-//! - **`near`, `far`, `fov_y`** the camera's; **`dr_scale`** 1: the dynamic-resolution controller
-//!   (`view_request_flags::DYNAMIC_RESOLUTION` and [`ViewPlanIn::frame_times`]) is not built yet.
+//! - **`near`, `far`, `fov_y`** the camera's; **`dr_scale`**, the share of its size each way a view is drawn at
+//!   ([`crate::rect::drawn_size`]): on the canvas `FrameSettings.dr_scale_max`, when the anti-aliasing puts every camera
+//!   of it together over the frames and so makes it its size again (Unreal's primary screen percentage, which is its
+//!   view family's and not a view's); 1 for every other view. (The dynamic-resolution controller,
+//!   `view_request_flags::DYNAMIC_RESOLUTION` and [`ViewPlanIn::frame_times`], is not built yet.)
 //!   **`cascade_count`** 0 (the cascades' feed's).
 //! - **`jitter`**: for a perspective canvas view with `view_request_flags::JITTER` (one the anti-aliasing resolves over
 //!   frames), the part of a pixel its picture is moved by this frame, in the clip space's units ([`jitter_of`]), which
@@ -55,7 +58,7 @@
 //! - **Revision 8's columns**, what the core frame's passes read: **`prev_view_projection`** and **`prev_jitter`**
 //!   the row's `view_projection` and `jitter` of the planner's previous call for the same `view_id` (its entry's), or
 //!   this call's own for an id new this call, so a still camera has no motion; **`viewport`** the part of the targets
-//!   the view draws in, `0, 0, dr_scale, dr_scale` (0, 0, 1, 1 while `dr_scale` is 1); **`origin_shift`** this call's
+//!   the view draws in, 0, 0, 1, 1 (they are made at the size it is drawn at); **`origin_shift`** this call's
 //!   `FrameSettings.render_origin` less the previous call's (0 on the planner's first call), w 0; and
 //!   **`geometry_targets`** and **`present_surface`** the row's own request's (the preview row: the preview
 //!   request's), which the host fills from its pass plan and the surface the view is shown on.
@@ -434,6 +437,15 @@ pub fn plan_views(
         )
     };
     let shift = planner.origin_shift(settings.render_origin);
+    // (a camera the anti-aliasing does not make larger again would be stretched)
+    let moves = |r: &ViewRequest| {
+        r.projection != view_projection::ORTHOGRAPHIC && has(r, view_request_flags::JITTER)
+    };
+    let scaled = settings.dr_scale_max > 0.0
+        && settings.dr_scale_max < 1.0
+        && canvas_count > 0
+        && order[canvas_first..canvas_first + canvas_count as usize].iter().all(|&(i, _)| moves(req(i)));
+    let scale = if scaled { settings.dr_scale_max } else { 1.0 };
 
     let mut named = 0u32;
     for row in 0..written {
@@ -448,11 +460,11 @@ pub fn plan_views(
         let background = background_of(cam, settings);
 
         let (w, h) = match output {
-            Output::Canvas(_) => drawn_size(cam.rect, cam.target_width, cam.target_height),
+            Output::Canvas(_) => shown_size(cam.rect, cam.target_width, cam.target_height),
             Output::Texture => (cam.target_width as f64, cam.target_height as f64),
             Output::Preview(_) => {
                 let (w, h) =
-                    drawn_size(request.rect, request.target_width, request.target_height);
+                    shown_size(request.rect, request.target_width, request.target_height);
                 if orthographic && request.aspect > 0.0 {
                     (round(h * request.aspect as f64), h)
                 } else {
@@ -560,20 +572,28 @@ pub fn plan_views(
         flags[row] = bits;
         width[row] = w as u16;
         height[row] = h as u16;
-        let row_dr_scale = 1.0;
+        let row_dr_scale = if matches!(output, Output::Texture) { 1.0 } else { scale };
         dr_scale[row] = row_dr_scale;
         near[row] = cam.near;
         far[row] = cam.far;
         fov_y[row] = cam.fov_y;
-        let moves = matches!(output, Output::Canvas(_)) && !orthographic && has(cam, view_request_flags::JITTER);
-        let row_jitter = if moves { jitter_of(settings.frame, [w, h]) } else { [0.0; 2] };
+        let moves = matches!(output, Output::Canvas(_)) && moves(cam);
+        let row_jitter = if moves {
+            let target = [cam.target_width, cam.target_height].map(u32::from);
+            let drawn = crate::rect::drawn_size(target, row_dr_scale);
+            let size = crate::rect::view_pixels(cam.rect, drawn).map_or([w, h], |[_, _, w, h]| [w, h].map(f64::from));
+            jitter_of(settings.frame, size, places(target[0], drawn[0]))
+        } else {
+            [0.0; 2]
+        };
         jitter[row] = row_jitter;
         let row_view_projection = jittered(&matrices.view_projection, row_jitter);
         view_projection_col[row] = row_view_projection;
         let (prev_vp, prev_jit) = planner.swap_previous(id, (row_view_projection, row_jitter));
         prev_view_projection[row] = prev_vp;
         prev_jitter[row] = prev_jit;
-        viewport[row] = [0.0, 0.0, row_dr_scale, row_dr_scale];
+        // (the targets are made at the drawn size)
+        viewport[row] = [0.0, 0.0, 1.0, 1.0];
         origin_shift[row] = shift;
         geometry_targets[row] = request.geometry_targets;
         present_surface[row] = request.present_surface;
@@ -603,9 +623,17 @@ pub fn plan_views(
 /// Supersampling").
 const PLACES: u32 = 8;
 
-/// What frame `frame` moves the picture of a view of `size` pixels by, in the clip space's units (x right, y up).
-pub fn jitter_of(frame: u32, size: [f64; 2]) -> [f32; 2] {
-    let place = frame % PLACES + 1;
+/// The places where `drawn` pixels across are shown as `shown`: as many more as there are pixels shown for one drawn, so
+/// that each of those has its eight (FSR 2's count, and Godot's: `jitterPhaseCount` of `render/upscaling.ts`).
+fn places(shown: u32, drawn: u32) -> u32 {
+    let ratio = f64::from(shown) / f64::from(drawn.max(1));
+    (f64::from(PLACES) * ratio * ratio + 1e-9) as u32
+}
+
+/// What frame `frame` moves the picture of a view of `size` pixels by, in the clip space's units (x right, y up), at one of
+/// `places` places.
+pub fn jitter_of(frame: u32, size: [f64; 2], places: u32) -> [f32; 2] {
+    let place = frame % places.max(1) + 1;
     [2, 3].map(|base| {
         let (mut left, mut step, mut sum) = (place, 1.0, -0.5);
         while left > 0 {
@@ -721,7 +749,7 @@ fn with_w(colour: Option<[f64; 3]>) -> [f32; 4] {
 
 /// The width and height of the pixels a view of rectangle `rect` draws on a target of this size
 /// ([`crate::rect::view_pixels`]); 0 and 0 for one that covers none.
-fn drawn_size(rect: [f32; 4], width: u16, height: u16) -> (f64, f64) {
+fn shown_size(rect: [f32; 4], width: u16, height: u16) -> (f64, f64) {
     match crate::rect::view_pixels(rect, [width.into(), height.into()]) {
         Some([_, _, w, h]) => (w as f64, h as f64),
         None => (0.0, 0.0),

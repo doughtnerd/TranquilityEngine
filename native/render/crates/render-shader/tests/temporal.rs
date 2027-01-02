@@ -1,6 +1,7 @@
 //! The temporal anti-aliasing's text (CM4, task D10′; `shaders/temporal/resolve.wgsl`), run on this machine by naga's
 //! evaluator (`kernel_eval`) over small pictures, a frame after another: what it makes of an edge and of a thin line, what
-//! it keeps of what moved, went or was uncovered, and that it changes nothing of what has nothing to smooth.
+//! it keeps of what moved, went or was uncovered, and that it changes nothing of what has nothing to smooth; and what it
+//! makes of a picture that is drawn smaller than it is shown.
 
 mod kernel_eval;
 
@@ -13,7 +14,6 @@ const SIDE: usize = 9;
 const MIDDLE: usize = SIDE / 2;
 /// The view's corner in its target.
 const CORNER: [usize; 2] = [3, 1];
-const SIZE: [usize; 2] = [SIDE + 5, SIDE + 2];
 const FAR: f32 = 1000.0;
 /// The frames' moves, in pixels: `render_plan::views::jitter_of`'s, y down.
 const MOVES: [[f32; 2]; 8] = [
@@ -35,46 +35,66 @@ struct Frame {
     velocity: Vec<[f32; 2]>,
 }
 
-/// What is kept of it: the picture, and the depth and the count.
+/// What is kept of it, by the pixels shown: the picture, and the depth and the count.
 #[derive(Clone)]
 struct Kept {
     light: Vec<[f32; 4]>,
     beside: Vec<[f32; 2]>,
 }
 
-/// The place in the view of a pixel of the target, if it is in it.
-fn in_view(at: [i64; 2]) -> Option<usize> {
+/// The place in a view `side` pixels wide of a pixel of its target, if it is in it.
+fn in_view(at: [i64; 2], side: usize) -> Option<usize> {
     let [x, y] = [at[0] - CORNER[0] as i64, at[1] - CORNER[1] as i64];
-    let side = SIDE as i64;
+    let side = side as i64;
     ((0..side).contains(&x) && (0..side).contains(&y)).then(|| (y * side + x) as usize)
 }
 
 /// A view's block: a lens of a right angle that stood still, in the frame moved by `by` pixels.
 fn block(by: [f32; 2], exposure: f32, goes_on: bool) -> Vec<u32> {
+    block_shown(SIDE, by, exposure, goes_on)
+}
+
+/// The same, shown `shown` pixels wide.
+fn block_shown(shown: usize, by: [f32; 2], exposure: f32, goes_on: bool) -> Vec<u32> {
     let side = SIDE as f32;
     let [x, y] = CORNER.map(|v| v as f32);
     let (across, down) = (2.0 / side, -2.0 / side);
     let first = [-1.0 - x * across, 1.0 - y * down];
+    let shown = shown as f32;
+    let (across_shown, down_shown) = (2.0 / shown, -2.0 / shown);
+    let first_shown = [-1.0 - x * across_shown, 1.0 - y * down_shown];
     let words = [
         [x, y, side, side],
         [by[0], by[1], exposure, f32::from(u8::from(goes_on))],
         [across, down, first[0] - by[0] * across, first[1] - by[1] * down],
         [0.0, 0.0, 1.0, 0.0],
-        [across, 0.0, 0.0, 0.0],
-        [0.0, down, 0.0, 0.0],
-        [first[0], first[1], 1.0, FAR * 0.999],
+        [across_shown, 0.0, 0.0, 0.0],
+        [0.0, down_shown, 0.0, 0.0],
+        [first_shown[0], first_shown[1], 1.0, FAR * 0.999],
         [0.0; 4],
+        [x, y, shown, shown],
     ];
     words.as_flattened().iter().map(|v| v.to_bits()).collect()
 }
 
+/// The size of a target that holds a view `side` pixels wide.
+fn size_of(side: usize) -> [u32; 2] {
+    [side as u32 + 5, side as u32 + 2]
+}
+
 struct Runs {
     module: Evaluator,
+    /// How many pixels wide the view is shown.
+    shown: usize,
 }
 
 impl Runs {
     fn new() -> Runs {
-        Runs { module: Evaluator::new(SOURCE) }
+        Runs::shown(SIDE)
+    }
+
+    fn shown(shown: usize) -> Runs {
+        Runs { module: Evaluator::new(SOURCE), shown }
     }
 
     fn give(&mut self, frame: &Frame, before: Option<&Kept>, block: Vec<u32>) {
@@ -82,11 +102,13 @@ impl Runs {
         self.module.bind("view", block);
         let frame = Rc::new(frame.clone());
         // (before the first frame a texture holds anything)
-        let nothing = Kept { light: vec![[f32::MAX; 4]; SIDE * SIDE], beside: vec![[1.0, 16.0]; SIDE * SIDE] };
+        let side = self.shown;
+        let nothing = Kept { light: vec![[f32::MAX; 4]; side * side], beside: vec![[1.0, 16.0]; side * side] };
         let before = Rc::new(before.cloned().unwrap_or(nothing));
         self.module.textures(move |read: &Read| {
             let texel = [0, 1].map(|k| i64::from(read.at[k] as i32));
-            let inside = || in_view(texel).unwrap_or_else(|| panic!("read out of the view: {texel:?}"));
+            let wide = if read.binding == 6 { side } else { SIDE };
+            let inside = || in_view(texel, wide).unwrap_or_else(|| panic!("read out of the view: {texel:?}"));
             match read.binding {
                 2 => frame.light[inside()].map(f32::to_bits),
                 3 => [frame.depth[inside()].to_bits(), 0, 0, 0],
@@ -95,7 +117,8 @@ impl Runs {
                     [x.to_bits(), y.to_bits(), 0, 0]
                 }
                 5 => {
-                    let place = [0, 1].map(|k| f32::from_bits(read.at[k]) * SIZE[k] as f32 - 0.5);
+                    let size = size_of(side);
+                    let place = [0, 1].map(|k| f32::from_bits(read.at[k]) * size[k] as f32 - 0.5);
                     let base = place.map(|v| (v + 1e-4).floor());
                     let part = [0, 1].map(|k| (place[k] - base[k]).max(0.0));
                     let mut sum = [0.0; 4];
@@ -104,7 +127,7 @@ impl Runs {
                         let weight = share(0, dx) * share(1, dy);
                         if weight > 1e-3 {
                             let at = [base[0] as i64 + dx, base[1] as i64 + dy];
-                            let texel = before.light[in_view(at).unwrap_or_else(|| panic!("a read past the edge: {at:?}"))];
+                            let texel = before.light[in_view(at, side).unwrap_or_else(|| panic!("a read past the edge: {at:?}"))];
                             (0..4).for_each(|k| sum[k] += weight * texel[k]);
                         }
                     }
@@ -117,7 +140,7 @@ impl Runs {
                 other => panic!("texture {other}"),
             }
         });
-        self.module.texture_sizes(|_, _| SIZE.map(|v| v as u32));
+        self.module.texture_sizes(move |_, _| size_of(side));
     }
 
     /// One pixel of the view: its light, and how many frames are in it.
@@ -133,12 +156,15 @@ impl Runs {
 
     /// The view after `frame`.
     fn resolve(&mut self, frame: &Frame, before: Option<&Kept>, by: [f32; 2], exposure: f32) -> Kept {
-        self.give(frame, before, block(by, exposure, before.is_some()));
+        let side = self.shown;
+        self.give(frame, before, block_shown(side, by, exposure, before.is_some()));
         let mut kept = Kept { light: Vec::new(), beside: Vec::new() };
-        for at in 0..SIDE * SIDE {
-            let (light, frames) = self.made([at % SIDE, at / SIDE]);
+        for at in 0..side * side {
+            let (light, frames) = self.made([at % side, at / side]);
             kept.light.push(light);
-            let depth = frame.depth[at];
+            let drawn = [at % side, at / side].map(|v| (v as f32 + 0.5) * SIDE as f32 / side as f32);
+            let [x, y] = [0, 1].map(|k| ((drawn[k] + by[k]).floor().max(0.0) as usize).min(SIDE - 1));
+            let depth = frame.depth[y * SIDE + x];
             kept.beside.push([if depth >= FAR * 0.999 { 60_000.0 } else { depth }, frames]);
         }
         kept
@@ -223,6 +249,70 @@ fn what_moves_is_found_where_it_was() {
             close(kept.light[at][0], stripes(x as f32 + 0.5 - 11.0 + 30.0).0[0], 0.02, &format!("pixel {x}"));
             close(kept.beside[at][1], 4.0, 0.01, "as few frames as a pixel a frame leaves");
         }
+    }
+}
+
+/// The moves of a picture shown at `ratio` times the size it is drawn at, y down: as many more places of the sequence.
+fn moves(ratio: f32) -> Vec<[f32; 2]> {
+    let halton = |base: u32, mut place: u32| {
+        let (mut sum, mut step) = (-0.5, 1.0);
+        while place > 0 {
+            step /= base as f32;
+            sum += step * (place % base) as f32;
+            place /= base;
+        }
+        sum
+    };
+    (1..=(8.0 * ratio * ratio) as u32).map(|place| [halton(2, place), -halton(3, place)]).collect()
+}
+
+#[test]
+fn a_picture_drawn_smaller_gets_the_edges_of_one_its_own_size() {
+    // (18 shown for 9 drawn, and 14)
+    for side in [14, 18] {
+        let ratio = side as f32 / SIDE as f32;
+        let mut runs = Runs::shown(side);
+        // a stripe three pixels shown wide, its edges between pixels: among those drawn, one and a half or two
+        let (left, right) = (side as f32 / 2.0 - 1.3, side as f32 / 2.0 + 1.7);
+        let scene = |x: f32, _: f32| if (left..right).contains(&(x * ratio)) { ([0.2; 3], 5.0) } else { ([0.02; 3], 9.0) };
+        let (mut kept, mut shown) = (None, Vec::new());
+        let places = moves(ratio);
+        for by in places.iter().cycle().take(3 * places.len()) {
+            let now: Kept = runs.resolve(&seen(*by, [0.0; 2], scene), kept.as_ref(), *by, 1.0);
+            let row = side / 2 * side;
+            shown.push((0..side).map(|x| now.light[row + x][0]).collect::<Vec<f32>>());
+            kept = Some(now);
+        }
+        let last = &shown[2 * places.len()..];
+        for x in 1..side - 1 {
+            let at = |frame: &Vec<f32>| frame[x];
+            let mean = last.iter().map(at).sum::<f32>() / last.len() as f32;
+            let covered = ((x as f32 + 1.0).min(right) - (x as f32).max(left)).clamp(0.0, 1.0);
+            // the filter reaches past the pixel, as that of a picture of its own size does
+            close(mean, 0.02 + 0.18 * covered, 0.035, &format!("{side} wide, pixel {x}"));
+            let (least, most) = last.iter().map(at).fold((f32::MAX, f32::MIN), |(a, b), v| (a.min(v), b.max(v)));
+            assert!(most - least < 0.03, "{side} wide, pixel {x} goes from {least} to {most}");
+        }
+        let counts = kept.unwrap().beside;
+        assert!(counts.iter().all(|[_, samples]| (15.0..=16.0).contains(samples)), "{counts:?}");
+    }
+}
+
+#[test]
+fn a_pixel_counts_the_samples_that_fell_on_it() {
+    // over the places a sample falls on a pixel shown once for each that is shown for one drawn
+    for side in [14, 18, 27] {
+        let ratio = side as f32 / SIDE as f32;
+        let mut runs = Runs::shown(side);
+        let (mut all, places) = (0.0, moves(ratio));
+        for by in &places {
+            runs.give(&seen(*by, [0.0; 2], |_, _| ([0.1; 3], 5.0)), None, block_shown(side, *by, 1.0, false));
+            let (light, samples) = runs.made([side / 2, side / 2]);
+            close(light[0], 0.1, 1e-4, "its light");
+            assert!(samples > 0.0 && samples <= 1.0, "{samples}");
+            all += samples;
+        }
+        close(all / 8.0, 1.0, 0.1, &format!("{side} wide"));
     }
 }
 
@@ -345,6 +435,26 @@ fn nothing_drawn_is_found_by_the_cameras_motion_and_a_mean_does_not_depend_on_th
     let dim_before = Kept { light: before.light.iter().map(|l| l.map(|v| v / 100.0)).collect(), ..before.clone() };
     runs.give(&dim(&sky), Some(&dim_before), block(by, 100.0, true));
     close(runs.made([MIDDLE, MIDDLE]).0[0], light[0] / 100.0, 1e-6, "exposed");
+}
+
+#[test]
+fn a_view_that_is_not_moved_is_stretched() {
+    let mut runs = Runs::shown(18);
+    let frame = seen([0.0; 2], [0.0; 2], |_, _| ([0.3; 3], 5.0));
+    runs.give(&frame, None, block_shown(18, [0.0; 2], 1.0, false));
+    // (the texture the sampler reads from is the picture's here)
+    runs.module.textures(|read: &Read| {
+        assert_eq!(read.binding, 2);
+        let size = size_of(SIDE);
+        [0, 1].map(|k| (f32::from_bits(read.at[k]) * size[k] as f32).to_bits()).into_iter().chain([0, 0]).collect::<Vec<_>>().try_into().unwrap()
+    });
+    runs.module.texture_sizes(|_, _| size_of(SIDE));
+    for (at, place) in [([0, 0], [0.5, 0.5]), ([7, 4], [3.75, 2.25]), ([17, 17], [8.5, 8.5])] {
+        runs.module.call(COPY, &[at[0], at[1], 0]);
+        let (to, light) = runs.module.stored()[0];
+        assert_eq!(to, [at[0] + CORNER[0] as u32, at[1] + CORNER[1] as u32, 0]);
+        (0..2).for_each(|k| close(f32::from_bits(light[k]), place[k] + CORNER[k] as f32, 1e-3, &format!("{at:?}")));
+    }
 }
 
 #[test]

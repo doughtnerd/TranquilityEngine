@@ -363,7 +363,7 @@ pub fn setup(
         }
     }
     // the rule (`scene::own_sets`): the views over an earlier view draw into targets of their own
-    let targets = own_targets(frame, graph.surface_size());
+    let targets = own_targets(frame, graph);
     state.targets = targets;
     let shared = views
         .iter()
@@ -373,7 +373,7 @@ pub fn setup(
             graph,
             scene,
             0,
-            Size::Surface,
+            Size::Internal,
             view_depth,
             view_depth_clear(shared),
         );

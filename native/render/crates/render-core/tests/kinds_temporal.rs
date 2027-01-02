@@ -35,8 +35,14 @@ fn write<T>(scene: &mut Scene, column: usize, row: usize, value: T) {
 
 /// A frame whose views `moved` have their picture moved, as `number`'s.
 fn frame(world: &mut World, moved: &[usize], number: usize) -> Frame {
+    frame_drawn(world, moved, number, 1.0)
+}
+
+/// The same, drawn at `scale` of the size it is shown at, as the planner says it.
+fn frame_drawn(world: &mut World, moved: &[usize], number: usize, scale: f32) -> Frame {
     world.frame_with(|scene| {
         for row in 0..scene.host.views.len() {
+            write(scene, View::dr_scale.index(), row, scale);
             let of = |number| if moved.contains(&row) { jitter(number) } else { [0.0; 2] };
             write(scene, View::jitter.index(), row, of(number));
             write(scene, View::prev_jitter.index(), row, of(number.max(1) - 1));
@@ -172,6 +178,50 @@ fn a_view_that_is_not_moved_beside_one_that_is_is_copied() {
     assert_eq!(entries(&world, pass), [COPY, RESOLVE]);
     assert_eq!(pass.dispatches.iter().map(|d| d.offsets[0]).collect::<Vec<_>>(), [0, 256]);
     assert_eq!(one.passes(TONEMAP)[0].draws.len(), 2);
+}
+
+/// The size of a texture of the device.
+fn size(world: &World, texture: TextureId) -> [u32; 2] {
+    let size = world.scene.device.inner.texture(texture).unwrap();
+    [size.width, size.height]
+}
+
+#[test]
+fn a_picture_drawn_smaller_is_resolved_at_the_surfaces_size() {
+    let mut world = plain(&[WHOLE]);
+    for number in 0..WARM {
+        frame_drawn(&mut world, &[0], number, 0.5);
+    }
+    let first = frame_drawn(&mut world, &[0], WARM, 0.5);
+    let surface = world.scene.host.core.graph.surface_size();
+    let pass = first.compute(TEMPORAL);
+    let [seen, .., resolved, kept] = textures(&world, &first);
+    assert_eq!(size(&world, seen), surface.map(|side| side / 2), "all that is drawn");
+    assert_eq!((size(&world, resolved), size(&world, kept)), (surface, surface));
+    assert_eq!(groups(pass), [[surface[0].div_ceil(8), surface[1].div_ceil(8), 1]]);
+    let whole = |[w, h]: [u32; 2]| [0.0, 0.0, w as f32, h as f32];
+    let words = block(&world, &first, pass.dispatches[0].bind_groups[0], 0);
+    assert_eq!((&words[..4], &words[32..]), (&whole(surface.map(|side| side / 2))[..], &whole(surface)[..]));
+    // the finish is the surface's size, and reads the whole picture
+    let tone = |world: &World, frame: &Frame| -> Vec<f32> {
+        let group = frame.passes(TONEMAP)[0].draws[0].bind_groups[0];
+        world.words(frame, group, 1)[2..4].iter().map(|word| f32::from_bits(*word)).collect()
+    };
+    assert_eq!(shown(&world, &first), resolved);
+    assert_eq!(tone(&world, &first), [1.0, 1.0]);
+
+    // another size drawn goes on from what is kept, which has the size shown
+    let second = frame_drawn(&mut world, &[0], WARM + 1, 0.75);
+    let group = second.compute(TEMPORAL).dispatches[0].bind_groups[0];
+    let words = block(&world, &second, group, 0);
+    assert_eq!(words[..4], whole(surface.map(|side| side * 3 / 4)));
+    assert_eq!(words[7], 1.0, "it goes on");
+    assert_eq!(textures(&world, &second)[1], resolved);
+
+    // a picture that nothing puts together is stretched over the finish
+    let still = frame_drawn(&mut world, &[], WARM + 2, 0.75);
+    assert_eq!(shown(&world, &still), scene_colour(&world));
+    assert_eq!(tone(&world, &still), [0.75, 0.75]);
 }
 
 #[test]

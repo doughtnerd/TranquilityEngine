@@ -8,4 +8,4 @@
 //! **Targets of a camera's own** are the size of its rectangle's pixels, so its picture is presented a texel a pixel.
 //! (Babylon rounds the two apart and stretches one over the other.)
 
-pub(crate) use render_plan::rect::view_pixels;
+pub(crate) use render_plan::rect::{drawn_size, view_pixels};

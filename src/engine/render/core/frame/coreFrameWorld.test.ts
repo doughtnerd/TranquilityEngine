@@ -152,8 +152,8 @@ const EVERYTHING_HELD = [
   "depthOfField",
   "motionBlur",
   // (neither screen-space reflections nor screen-space GI: the tier's global illumination stands for both, task D8c3)
-  // (temporal anti-aliasing is drawn: task D10′)
-  "upscaling",
+  // (temporal anti-aliasing is drawn, and its upscaling: task D10′)
+  "dynamicResolution",
 ];
 
 describe("a World on the core frame with every plugin loaded (ADR 0834, task F2)", () => {

@@ -192,7 +192,7 @@ impl Masks {
     /// Declares a pass in every target set the geometry pass draws, which clears the layers to all of the light and, in one
     /// that has a view with a mask, packs them.
     pub fn declare(&mut self, setup: &mut Setup<'_>) {
-        let targets = own_targets(setup.frame, setup.graph.surface_size());
+        let targets = own_targets(setup.frame, setup.graph);
         let mut geometry = 0u32;
         geometry_views(setup.frame, setup.graph, &targets, |seen| geometry |= 1 << seen.set);
         for set in (0..=targets.count()).filter(|set| geometry & 1 << set != 0) {
